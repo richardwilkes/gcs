@@ -81,6 +81,8 @@ func newAncestryEditorDockable() *ancestryEditorDockable {
 			_, err := openAncestryRef(ref)
 			return err
 		},
+		// The height, weight and age are scripts.
+		extraToolbar: func(toolbar *unison.Panel) { toolbar.AddChild(newLineNumbersToggle()) },
 	})
 	return d
 }

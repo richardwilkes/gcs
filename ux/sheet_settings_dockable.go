@@ -799,7 +799,7 @@ func (d *sheetSettingsDockable) addMarginField(grid *unison.Panel, label, name s
 			d.syncSheet(gurps.SheetSettingsGeneralPart, false)
 		}
 	}
-	field.SetMinimumTextWidthUsing("99.99 mm")
+	setMinimumTextWidthUsing(field, "99.99 mm")
 	field.Accessibility.Name = name
 	addSettingsRow(grid, label, field, 1)
 	return sheetMarginField{field: field, margin: margin}

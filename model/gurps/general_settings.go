@@ -109,6 +109,8 @@ type GeneralSettings struct {
 	InitialSheetPaginated bool `json:"initial_sheet_paginated"`
 	// InitialListLocked is whether a list file opens locked against changes. A new list always opens unlocked.
 	InitialListLocked bool `json:"initial_list_locked,omitzero"`
+	// ShowScriptLineNumbers is whether the fields that edit scripts show line numbers.
+	ShowScriptLineNumbers bool `json:"show_script_line_numbers,omitzero"`
 }
 
 // NewGeneralSettings creates settings with factory defaults.

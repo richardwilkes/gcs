@@ -69,6 +69,7 @@ type generalSettingsDockable struct {
 	cursorSizeField              *IntegerField
 	externalPDFCmdlineField      *StringField
 	localeField                  *StringField
+	scriptLineNumbersBox         *CheckBox
 }
 
 // settingCheckBox pairs a checkbox with the general setting it edits, so that sync() can bring it back into line.
@@ -216,6 +217,10 @@ func (d *generalSettingsDockable) createInteractionSection(content *unison.Panel
 	gs := gurps.GlobalSettings().General
 	d.addGeneralCheckBox(section, i18n.Text("Initial click on text field selects all"),
 		&gs.InitialFieldClickSelectsAll, nil)
+	d.scriptLineNumbersBox = d.addGeneralCheckBox(section, i18n.Text("Show line numbers in script fields"),
+		&gs.ShowScriptLineNumbers,
+		func() { setShowScriptLineNumbers(gurps.GlobalSettings().General.ShowScriptLineNumbers) })
+	d.scriptLineNumbersBox.Tooltip = newWrappedTooltip(i18n.Text(`When enabled, every field that holds a script numbers its lines, so that the line a script error names can be found. The Show line numbers in script fields button in the toolbar of an editor that holds a script turns this on and off as well.`))
 	box := d.addGeneralCheckBox(section, i18n.Text("Tab stops on static text for screen readers"),
 		&gs.FocusForReading, func() { gurps.GlobalSettings().General.UpdateFocusForReading() })
 	box.Tooltip = newWrappedTooltip(i18n.Text(`Includes static text and disabled controls in the Tab order for screen readers. When enabled and a screen reader is in use, labels, other static text and disabled controls become Tab stops, as do the buttons a character sheet otherwise leaves out of the Tab order, such as its randomize buttons, so they can be reached by moving the keyboard focus alone. A disabled control reached this way is announced as unavailable and still cannot be changed. Nothing changes when no assistive technology is in use.`))

@@ -157,8 +157,9 @@ func TestRevealRowForDataScrollsOnlyTheEditedRow(t *testing.T) {
 }
 
 // TestReadOnlyEditor checks that an editor opened from a read-only one or from a locked list is read-only too, and that
-// it leaves on only what reads or opens its rows, through rebuilds, offers no substitutions, no change to its source
-// and no new items, has a modifier table whose rows open but don't change, and never reports a change to apply.
+// it leaves on only what reads or opens its rows, the buttons beside its script fields and its line numbers toggle,
+// through rebuilds, offers no substitutions, no change to its source and no new items, has a modifier table whose rows
+// open but don't change, and never reports a change to apply.
 func TestReadOnlyEditor(t *testing.T) {
 	c := check.New(t)
 	screen, _ := uxtest.StartHeadlessWorkspace(t, c)
@@ -193,16 +194,35 @@ func TestReadOnlyEditor(t *testing.T) {
 		}{{sheet, trait}, {hostEditor, trait}, {list, listTrait}} {
 			e := EditTrait(one.owner, one.target)
 			c.Equal(e.owner != sheet, e.readOnly)
+			viewOnly := func() []*unison.Panel {
+				var controls []*unison.Panel
+				e.content.HasInSelfOrDescendants(func(p *unison.Panel) bool {
+					if holder, isHolder := p.Self.(viewOnlyHolder); isHolder {
+						controls = append(controls, holder.viewOnlyControls()...)
+					}
+					return false
+				})
+				return controls
+			}
+			viewOnlyOn := func() bool {
+				controls := viewOnly()
+				return len(controls) != 0 && !slices.ContainsFunc(controls, func(p *unison.Panel) bool { return !p.Enabled() })
+			}
 			live := func() int {
+				controls := viewOnly()
 				return len(uxtest.PanelsMatching(e.content, func(p *unison.Panel) bool {
 					_, toggle := p.Self.(*sectionToggle)
 					_, inList := p.Parent().Self.(interface{ reattach() })
-					return p.Enabled() && p.Focusable() && !toggle && !inList
+					return p.Enabled() && p.Focusable() && !toggle && !inList && !slices.Contains(controls, p)
 				}))
 			}
 			c.Equal(e.readOnly, live() == 0, "only what reads or opens rows is left on")
+			c.True(viewOnlyOn(), "as are the buttons beside the script fields")
 			e.Rebuild(false)
 			c.Equal(e.readOnly, live() == 0, "after a rebuild too")
+			c.True(viewOnlyOn(), "the buttons beside the script fields after a rebuild too")
+			toggles := lineNumbersToggles(e.AsPanel())
+			c.True(len(toggles) == 1 && toggles[0].Enabled(), "the line numbers toggle stays on")
 			entries := e.sourceMenuEntries()
 			c.Equal(e.readOnly, entries[len(entries)-1].Disabled, "Clear Source")
 			c.Equal(!e.readOnly, e.nameablesButton.Enabled(), "Set Substitutions")

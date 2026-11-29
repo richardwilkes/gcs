@@ -66,7 +66,7 @@ func newSearchDropdown(findMatches func(text string) []*searchMatch, choose func
 	s.field = NewSearchField(searchText, s.textModified)
 	// A toolbar moves the field to a row of its own rather than squeeze it narrower than this much text; see
 	// flowFillLayout.
-	s.field.SetMinimumTextWidthUsing(strings.Repeat("0", 10))
+	setMinimumTextWidthUsing(s.field, strings.Repeat("0", 10))
 	s.field.Tooltip = newWrappedTooltipWithSecondaryText(searchText,
 		i18n.Text("Lists the matching rows as you type\nPress RETURN to select the highlighted row"))
 	s.suggestions = unison.NewFieldSuggestions[*searchMatch](s.field)

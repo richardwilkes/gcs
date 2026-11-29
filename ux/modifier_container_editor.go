@@ -20,7 +20,7 @@ import (
 // what the page reference button looks for on the page, as addPageRefLabelsAndFields describes.
 func initModifierContainerEditor(content *unison.Panel, data *gurps.NodeSyncData, container *gurps.ModifierContainerSyncData, highlight func() string) {
 	addNameLabelAndField(content, &data.Name)
-	addLabelAndMultiLineStringField(content, i18n.Text("Notes"), "", &data.LocalNotes)
+	addNotesLabelAndField(content, &data.LocalNotes)
 	if container.IsChoice() {
 		addModifierChoiceField(content, container)
 	}

@@ -184,6 +184,10 @@ var (
 	layoutData string
 	Layout     = unison.MustSVGFromContentString(layoutData)
 
+	//go:embed line_numbers.svg
+	lineNumbersData string
+	LineNumbers     = unison.MustSVGFromContentString(lineNumbersData)
+
 	//go:embed link.svg
 	linkData string
 	Link     = unison.MustSVGFromContentString(linkData)

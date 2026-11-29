@@ -782,12 +782,31 @@ func addStringCriteriaPanel(parent *unison.Panel, prefix, notPrefix, subject str
 	return popup, criteriaField
 }
 
+// scriptFieldRow is the panel addScriptField adds: the script field, followed by its guide buttons.
+type scriptFieldRow struct {
+	unison.Panel
+	field *StringField
+}
+
+func (r *scriptFieldRow) scriptField() *StringField {
+	return r.field
+}
+
+// viewOnlyControls returns the buttons that follow the field, none of which edits anything.
+func (r *scriptFieldRow) viewOnlyControls() []*unison.Panel {
+	return r.Children()[1:]
+}
+
+// scriptWidthPrototype is the text a script field is always wide enough to show.
+const scriptWidthPrototype = "floor($basic_speed)"
+
 func addScriptField(parent *unison.Panel, targetMgr *TargetMgr, targetKey, undoTitle, tooltip string, get func() string, set func(string), includeMarkdownButton bool) *StringField {
 	var list []unison.Paneler
 	field := NewMultiLineStringField(targetMgr, targetKey, undoTitle, get, set)
 	field.AutoScroll = false
-	field.SetMinimumTextWidthUsing("floor($basic_speed)")
+	field.SetMinimumTextWidthUsing(scriptWidthPrototype)
 	field.Tooltip = newWrappedTooltip(tooltip)
+	field.SetShowLineNumbers(gurps.GlobalSettings().General.ShowScriptLineNumbers)
 	list = append(list, field)
 	scriptHelpButton := unison.NewSVGButton(svg.Script)
 	scriptHelpButton.ClickCallback = func() { HandleLink(nil, "md:User%20Guide/Scripting%20Guide") }
@@ -796,28 +815,36 @@ func addScriptField(parent *unison.Panel, targetMgr *TargetMgr, targetKey, undoT
 	if includeMarkdownButton {
 		list = append(list, NewMarkdownGuideButton())
 	}
-	parent.AddChild(WrapWithSpan(1, list...))
+	row := &scriptFieldRow{field: field}
+	row.Self = row
+	fillWithSpan(row.AsPanel(), 1, list...)
+	parent.AddChild(row)
 	return field
 }
 
 // WrapWithSpan wraps the children in a single panel that asks to fill span columns of its parent's layout.
 func WrapWithSpan(span int, children ...unison.Paneler) *unison.Panel {
 	wrapper := unison.NewPanel()
-	wrapper.SetLayout(&unison.FlexLayout{
+	fillWithSpan(wrapper, span, children...)
+	return wrapper
+}
+
+// fillWithSpan lays the children out side by side in the panel, which asks to fill span columns of its parent's layout.
+func fillWithSpan(panel *unison.Panel, span int, children ...unison.Paneler) {
+	panel.SetLayout(&unison.FlexLayout{
 		Columns:  len(children),
 		HSpacing: unison.StdHSpacing,
 		VSpacing: unison.StdVSpacing,
 	})
-	wrapper.SetLayoutData(&unison.FlexLayoutData{
+	panel.SetLayoutData(&unison.FlexLayoutData{
 		HSpan:  span,
 		HAlign: align.Fill,
 		VAlign: align.Middle,
 		HGrab:  true,
 	})
 	for _, child := range children {
-		wrapper.AddChild(child)
+		panel.AddChild(child)
 	}
-	return wrapper
 }
 
 // NewSVGButtonForFont creates a new SVG button with the given font and a size adjustment.

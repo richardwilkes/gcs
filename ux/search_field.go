@@ -55,13 +55,15 @@ func NewSearchField(watermark string, modifiedCallback func(before, after *uniso
 
 // NewToolbarSearchField creates a search widget for a toolbar, where it grabs the width the toolbar has to spare. A
 // column that grabs in a FlexLayout shrinks no further than an explicit MinSize, ignoring the field's own minimum, so
-// that minimum is copied there to keep the field from shrinking out of sight.
+// that minimum is copied there, whenever it is measured, to keep the field from shrinking out of sight.
 func NewToolbarSearchField(watermark string, modifiedCallback func(before, after *unison.FieldState)) *unison.Field {
 	f := NewSearchField(watermark, modifiedCallback)
-	f.SetMinimumTextWidthUsing(toolbarSearchWidthSample)
-	if data, ok := f.LayoutData().(*unison.FlexLayoutData); ok {
-		minSize, _, _ := f.Sizes(geom.Size{})
-		data.MinSize.Width = minSize.Width
-	}
+	measureMinimumTextWidth(f, func() {
+		f.SetMinimumTextWidthUsing(toolbarSearchWidthSample)
+		if data, ok := f.LayoutData().(*unison.FlexLayoutData); ok {
+			minSize, _, _ := f.Sizes(geom.Size{})
+			data.MinSize.Width = minSize.Width
+		}
+	})
 	return f
 }

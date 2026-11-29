@@ -49,6 +49,10 @@ func TestScriptEditor(t *testing.T) {
 		})
 	})
 	showInTestWindow(t, screen, 500, editor)
+	screen.Do(func() {
+		c.Equal(unison.NewText(scriptWidthPrototype, &unison.TextDecoration{Font: editor.field.Font}).Width(),
+			editor.field.MinimumTextWidth, "the field is wide enough for the prototype in the font it draws in")
+	})
 	result := func() (text string) {
 		screen.Do(func() { text = editor.result.plainText() })
 		return text

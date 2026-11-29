@@ -143,10 +143,10 @@ func TestScriptObjectToString(t *testing.T) {
 			})
 		}, "case %q", tc.name)
 		if tc.err != "" {
-			ex, ok := errors.AsType[*goja.Exception](err)
-			c.True(ok, "case %q: expected the script exception, got %v", tc.name, err)
+			scriptErr, ok := errors.AsType[*scriptError](err)
+			c.True(ok, "case %q: expected the script's error, got %v", tc.name, err)
 			if ok {
-				c.Contains(ex.Error(), tc.err, "case %q", tc.name)
+				c.Contains(scriptErr.message, tc.err, "case %q", tc.name)
 			}
 			continue
 		}

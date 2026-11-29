@@ -250,6 +250,8 @@ func (e *editor[N, D]) createToolbar(helpMD string, initToolbar func(*editor[N, 
 		}
 		toolbar.AddChild(e.newSourceButton())
 	}
+	// Every kind of item has a field that holds a script, if only its notes.
+	toolbar.AddChild(newLineNumbersToggle())
 
 	if initToolbar != nil {
 		initToolbar(e, toolbar)

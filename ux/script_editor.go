@@ -95,6 +95,7 @@ type scriptEditor struct {
 	unison.Panel
 	field  *StringField
 	opts   *scriptEditorOptions
+	guide  *unison.Button
 	icon   *unison.Label
 	result *sentenceButton
 }
@@ -122,6 +123,7 @@ func newScriptEditor(get func() string, set func(string), opts *scriptEditorOpti
 	guide.ClickCallback = func() { HandleLink(nil, "md:User%20Guide/Scripting%20Guide") }
 	guide.Tooltip = newWrappedTooltip(i18n.Text("Scripting Guide"))
 	bar.AddChild(guide)
+	e.guide = guide
 	styleAsStrip(bar, geom.Insets{Bottom: 1})
 	frame := unison.NewPanel()
 	frame.SetLayout(&unison.FlexLayout{Columns: 1})
@@ -134,7 +136,7 @@ func newScriptEditor(get func() string, set func(string), opts *scriptEditorOpti
 		e.refresh()
 	})
 	e.field.AutoScroll = false
-	e.field.SetMinimumTextWidthUsing("floor($basic_speed)")
+	e.field.SetShowLineNumbers(gurps.GlobalSettings().General.ShowScriptLineNumbers)
 	e.field.Font = &unison.DynamicFont{
 		Resolver: func() unison.FontDescriptor {
 			fd := unison.MonospacedFont.Font.Descriptor()
@@ -142,6 +144,7 @@ func newScriptEditor(get func() string, set func(string), opts *scriptEditorOpti
 			return fd
 		},
 	}
+	e.field.SetMinimumTextWidthUsing(scriptWidthPrototype)
 	keyDown := e.field.KeyDownCallback
 	e.field.KeyDownCallback = func(keyCode unison.KeyCode, mods mod.Modifiers, repeat bool) bool {
 		// Tab indents, and Shift+Tab is kept from moving the focus, which Esc takes out of the field.
@@ -194,6 +197,15 @@ func newScriptEditor(get func() string, set func(string), opts *scriptEditorOpti
 		e.evaluate(e.field.CurrentValue())
 	}
 	return e
+}
+
+func (e *scriptEditor) scriptField() *StringField {
+	return e.field
+}
+
+// viewOnlyControls returns the toolbar's Scripting Guide button, which edits nothing.
+func (e *scriptEditor) viewOnlyControls() []*unison.Panel {
+	return []*unison.Panel{e.guide.AsPanel()}
 }
 
 // styleAsStrip draws the panel as a strip of the editor's box, on the surface color with a line on the side the insets

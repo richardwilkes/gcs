@@ -120,7 +120,7 @@ Containers for [Traits](Traits) include the following fields:
 | Trait Container Field       | Description                                                                                                                                                              |
 |-----------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | **Name**                    | The container’s name (e.g., “Advantages,” “Psionic Powers,” “Alternate Form”).                                                                                           |
-| **Notes**                   | Notes that appear under the container. Select the Scripting Guide ![scripting guide](images/icons/scriptingGuide.svg) for instructions on how to include JavaScript. |
+| **Notes**                   | Notes that appear under the container. Select the Scripting Guide ![scripting guide](images/icons/scriptingGuide.svg) for instructions on how to include JavaScript.     |
 | **VTT Notes**               | Notes for use in your Virtual Tabletop system. See your VTT’s documentation.                                                                                             |
 | **User Description**        | Additional notes for your reference. These appear as a tooltip when you hover, and only exist on character sheets.                                                       |
 | **Tags**                    | Comma-separated [Tags](Tags) for organization.                                                                                                                           |
@@ -186,14 +186,15 @@ asks for at most one (_Pick at most 1_). See [Trait Modifiers](Trait%20Modifiers
 
 The toolbar above a container's editor gives you quick access to common actions:
 
-| Button                                                  | Name                    | Description                                                                                            |
-|:--------------------------------------------------------|-------------------------|--------------------------------------------------------------------------------------------------------|
-| ![help](images/icons/help.svg)                      | **Help**                | Opens the help page from the User Guide.                                                               |
-| 100%                                                    | **Scale**               | Adjusts the display size of the editor.                                                                |
-| ![apply changes](images/icons/applyChanges.svg)     | **Apply Changes**       | Saves and closes the editor.                                                                           |
-| ![discard changes](images/icons/discardChanges.svg) | **Discard Changes**     | Exits without saving changes.                                                                          |
-| ![substitutions](images/icons/substitutions.svg)    | **Set Substitutions**   | Lets you enter values for containers with placeholders in their text.                                  |
-| ![source](images/icons/source.svg)                  | **ID & Library Source** | Shows the container's ID and library source, and offers **Sync with Source** and **Clear Source**.     |
+| Button                                                  | Name                                   | Description                                                                                                                                                   |
+|:--------------------------------------------------------|----------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| ![help](images/icons/help.svg)                          | **Help**                               | Opens the help page from the User Guide.                                                                                                                      |
+| 100%                                                    | **Scale**                              | Adjusts the display size of the editor.                                                                                                                       |
+| ![apply changes](images/icons/applyChanges.svg)         | **Apply Changes**                      | Saves and closes the editor.                                                                                                                                  |
+| ![discard changes](images/icons/discardChanges.svg)     | **Discard Changes**                    | Exits without saving changes.                                                                                                                                 |
+| ![substitutions](images/icons/substitutions.svg)        | **Set Substitutions**                  | Lets you enter values for containers with placeholders in their text.                                                                                         |
+| ![source](images/icons/source.svg)                      | **ID & Library Source**                | Shows the container's ID and library source, and offers **Sync with Source** and **Clear Source**.                                                            |
+| ![line numbers](images/icons/lineNumbers.svg)           | **Show line numbers in script fields** | Turns line numbers on or off in every field that holds a script, so you can find the line a script error names. See the [Scripting Guide](Scripting%20Guide). |
 
 ---
 

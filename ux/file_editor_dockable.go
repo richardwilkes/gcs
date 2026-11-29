@@ -55,6 +55,8 @@ type fileEditorSpec[T fileEditorModel[T]] struct {
 	// openRef opens the file the reference names in an editor of this kind, activating the editor already showing it if
 	// there is one; see openFileEditor. It is what the toolbar menu's Open… and library entries do.
 	openRef func(ref *library.NamedFileRef) error
+	// extraToolbar, which may be nil, adds buttons to the toolbar after the Save and Save As buttons.
+	extraToolbar func(toolbar *unison.Panel)
 }
 
 // fileEditorDockable is the common part of the editors that edit a settings file of their own -- the ancestry and name
@@ -189,6 +191,10 @@ func (d *fileEditorDockable[T]) addToStartToolbar(toolbar *unison.Panel) {
 	saveAsButton.Tooltip = newWrappedTooltip(i18n.Text("Save As…"))
 	saveAsButton.ClickCallback = func() { d.save(true) }
 	toolbar.AddChild(saveAsButton)
+
+	if d.spec.extraToolbar != nil {
+		d.spec.extraToolbar(toolbar)
+	}
 }
 
 // save writes the model to its file, prompting for one when it has none yet or when a Save As was asked for. A new

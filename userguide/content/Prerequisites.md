@@ -183,6 +183,8 @@ Runs a custom script to check the prerequisite. See the [Scripting Guide](Script
   isn't; any other text means it isn't, with that text shown as the reason.
 - When the item is on a character sheet, the result of running the script against the character is shown beneath the
   script, updated as you type.
+- **Show line numbers in script fields** ![line numbers](images/icons/lineNumbers.svg), in the editor's toolbar, numbers
+  the script's lines, so you can find the line an error names. See the [Scripting Guide](Scripting%20Guide).
 
 > [!IMPORTANT]
 > Scripts are evaluated much more slowly than other prerequisite types. Use this option only when no other type can

@@ -23,13 +23,15 @@ folder by default, so a copy there overrides the Master Library's version withou
 
 To create an ancestry, go to **File > New > New Ancestry**. To edit one, open it with **File > Open**, or choose it from
 the **Menu** ![menu](images/icons/menu.svg) on the editor's toolbar, which lists the ancestries in your libraries.
-The editor's toolbar also has **Save**, **Save As…**, and **Reset**, and every change can be undone.
+The editor's toolbar also has **Save**, **Save As…**, **Show line numbers in script fields**
+![line numbers](images/icons/lineNumbers.svg) (see the [Scripting Guide](Scripting%20Guide)), and **Reset**, and every
+change can be undone.
 
 | Field               | Description                                                                                                                                                                                                                                                                                                                       |
 |---------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | **Name**            | A descriptive name. Traits select an ancestry by its file name, so this is mostly shown when a template asks about replacing a character's ancestry, and used as the default file name when saving.                                                                                                                               |
 | **Common Options**  | The options used when the chosen gender doesn't provide its own: the **Height Script**, **Weight Script**, and **Age Script** (see the [Scripting Guide](Scripting%20Guide); for example, `entity.randomHeightInInches($st)`), and the weighted lists of **Hair**, **Eyes**, **Skin**, and **Handedness** options to choose from. |
-| **Name Generators** | The name generators used to produce a name. Their output is joined, in order, with a space. Select **Edit this name generator** ![edit](images/icons/edit.svg) beside one to open it.                                                                                                                                         |
+| **Name Generators** | The name generators used to produce a name. Their output is joined, in order, with a space. Select **Edit this name generator** ![edit](images/icons/edit.svg) beside one to open it.                                                                                                                                             |
 | **Genders**         | The genders that may be chosen at random, each with a **Weight** (its relative likelihood) and a **Name**, and any of the common options it overrides. A new ancestry starts with _Male_ and _Female_.                                                                                                                            |
 
 In the option lists, the **Weight** of each entry is its relative likelihood; only the ratio between the weights in a

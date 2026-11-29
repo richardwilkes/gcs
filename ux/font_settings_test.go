@@ -11,6 +11,7 @@ package ux
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/richardwilkes/gcs/v5/model/gurps"
 	"github.com/richardwilkes/gcs/v5/ux/uxtest"
 	"github.com/richardwilkes/toolbox/v2/check"
+	"github.com/richardwilkes/toolbox/v2/geom"
 	"github.com/richardwilkes/unison"
 )
 
@@ -109,6 +111,93 @@ func TestFontChangeRewrapsMarkdownViews(t *testing.T) {
 	uxtest.CloseEditorWithoutPrompt(t, screen, noteEditor)
 	uxtest.CloseEditorWithoutPrompt(t, screen, guide)
 	uxtest.CloseEditorWithoutPrompt(t, screen, file)
+	uxtest.CloseEditorWithoutPrompt(t, screen, sheet)
+}
+
+// TestFontChangeRemeasuresFieldMinimumWidths verifies that a change of font measures the minimum text width of each
+// field in an open window again in the font it now draws in, whether that is the changed font itself or one a resolver
+// derives from it, rather than leaving the width measured in the old font.
+func TestFontChangeRemeasuresFieldMinimumWidths(t *testing.T) {
+	c := check.New(t)
+	screen, _ := uxtest.StartHeadlessWorkspace(t, c)
+	saved := unison.FieldFont.Font
+	t.Cleanup(func() { unison.FieldFont.Font = saved })
+	index := slices.IndexFunc(fonts.CurrentFonts(),
+		func(f *fonts.ThemedFont) bool { return f.Font == unison.FieldFont })
+	c.True(index >= 0, "the field font must be one of the fonts set in the Font settings")
+	sheet, ok := uxtest.OpenedByAction(t, screen, newCharacterSheetAction).(*Sheet)
+	c.True(ok, "expected a sheet")
+	screen.Do(func() {
+		EditNote(sheet, gurps.NewNote(sheet.Entity(), nil, false))
+		ShowGeneralSettings()
+		ShowMenuKeySettings()
+	})
+	screen.Sync()
+	noteEditor := uxtest.SoleEditor[*editor[*gurps.Note, *gurps.NoteEditData]](t, screen,
+		func(unison.Dockable) bool { return true })
+	general := uxtest.SoleEditor[*generalSettingsDockable](t, screen, func(unison.Dockable) bool { return true })
+	menuKeys := uxtest.SoleEditor[*menuKeySettingsDockable](t, screen, func(unison.Dockable) bool { return true })
+	var notes *unison.Field
+	screen.Do(func() {
+		if holder, found := uxtest.FirstPanelOfType[scriptFieldHolder](noteEditor.AsPanel()); found {
+			notes = holder.scriptField().Field
+		}
+	})
+	if notes == nil {
+		t.Fatal("the note editor must have a script field")
+	}
+	fields := []struct {
+		name       string
+		field      *unison.Field
+		candidates []string
+	}{
+		{name: "Tech Level", field: general.techLevelField.Field, candidates: []string{"12^"}},
+		{
+			name:  "Max Auto Column Width",
+			field: general.maxAutoColWidthField.Field,
+			candidates: []string{
+				strconv.Itoa(gurps.AutoColWidthMin), "99",
+				strconv.Itoa(gurps.AutoColWidthMax),
+			},
+		},
+		{name: "note editor's monospaced Notes", field: notes, candidates: []string{scriptWidthPrototype}},
+		{name: "Navigator search", field: Workspace.Navigator.search.field, candidates: []string{strings.Repeat("0", 10)}},
+		{name: "Menu Keys filter", field: menuKeys.filterField, candidates: []string{toolbarSearchWidthSample}},
+	}
+	checkWidths := func(when string) {
+		screen.Do(func() {
+			for _, one := range fields {
+				probe := unison.NewField()
+				probe.Font = one.field.Font
+				probe.SetMinimumTextWidthUsing(one.candidates...)
+				c.Equal(probe.MinimumTextWidth, one.field.MinimumTextWidth,
+					"%s: the %s field is wide enough for its prototype in the font it draws in", when, one.name)
+			}
+			_, prefSize, _ := general.techLevelField.Sizes(geom.Size{})
+			c.Equal(prefSize.Width, general.techLevelField.FrameRect().Width,
+				"%s: the Tech Level field is laid out at its preferred width", when)
+			minSize, _, _ := menuKeys.filterField.Sizes(geom.Size{})
+			data, isFlex := menuKeys.filterField.LayoutData().(*unison.FlexLayoutData)
+			c.True(isFlex, "the Menu Keys filter field has flex layout data")
+			if isFlex {
+				c.Equal(minSize.Width, data.MinSize.Width,
+					"%s: the toolbar keeps the Menu Keys filter field at least its minimum width", when)
+			}
+		})
+	}
+	checkWidths("precondition")
+	screen.Do(func() {
+		fd := saved.Descriptor()
+		fd.Size *= 2
+		(&fontSettingsDockable{}).applyFont(index, fd)
+	})
+	screen.Sync()
+	checkWidths("after doubling the field font")
+	screen.Do(func() { (&fontSettingsDockable{}).applyFont(index, saved.Descriptor()) })
+
+	uxtest.CloseEditorWithoutPrompt(t, screen, menuKeys)
+	uxtest.CloseEditorWithoutPrompt(t, screen, general)
+	uxtest.CloseEditorWithoutPrompt(t, screen, noteEditor)
 	uxtest.CloseEditorWithoutPrompt(t, screen, sheet)
 }
 

@@ -36,13 +36,23 @@ func TestScriptPrereqEvaluate(t *testing.T) {
 		{script: "false", text: "A custom check"},
 		{name: "Big", script: `"Too weak"`, reason: "Too weak", text: "Big (Too weak)"},
 		{name: "Big", script: `"Needs\n* more"`, reason: "Needs\n* more", text: "Big:\n\t- Needs\n\t- * more"},
-		{name: "Big", script: `throw new Error("boom")`, failed: true, text: "Big (couldn't run: "},
-		{script: `throw new Error("boom")`, failed: true, text: "A custom check (couldn't run: "},
-		{name: "Big", script: `throw new Error("boom\nagain")`, failed: true, text: "Big (couldn't run):\n\t- Error: boom"},
+		{name: "Big", script: `throw new Error("boom")`, reason: "boom", failed: true, text: "Big (couldn't run: "},
+		{script: `throw new Error("boom")`, reason: "boom", failed: true, text: "A custom check (couldn't run: "},
+		{
+			name: "Big", script: `throw new Error("boom\nagain")`, reason: "boom", failed: true,
+			text: "Big (couldn't run):\n\t- Error: boom",
+		},
 		{
 			name: "Big", script: "<script>1 < 2</script> or <script>false</script>", reason: "true or false",
 			text: "Big (true or false)",
 		},
+		{
+			script: "\n\nfoo(;", reason: "SyntaxError: Unexpected token ; at 3:5", failed: true,
+			text: "A custom check (couldn't run: SyntaxError: Unexpected token ; at 3:5)",
+		},
+		{script: "\n\n#!x\nfoo(;", reason: "SyntaxError: Unexpected token ; at 4:5", failed: true},
+		{script: "\n  foo(;", reason: "SyntaxError: Unexpected token ; at 2:7", failed: true},
+		{script: "\n<script>true</script> ", met: true},
 	} {
 		p := NewScriptPrereq()
 		p.Name = one.name
@@ -52,7 +62,7 @@ func TestScriptPrereqEvaluate(t *testing.T) {
 		c.Equal(one.met, met, one.script)
 		c.Equal(one.failed, failed, one.script)
 		if failed {
-			c.True(strings.Contains(reason, "boom"), "%s: %q", one.script, reason)
+			c.True(strings.Contains(reason, one.reason), "%s: %q", one.script, reason)
 		} else {
 			c.Equal(one.reason, reason, one.script)
 		}

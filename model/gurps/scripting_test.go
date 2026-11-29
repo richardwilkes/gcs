@@ -487,6 +487,35 @@ func TestResolveScriptSyntaxErrorNamedOnce(t *testing.T) {
 	c.True(strings.HasPrefix(result, "SyntaxError: ") && !strings.Contains(result, "SyntaxError: SyntaxError:"), result)
 }
 
+// TestResolveTextReportsErrorPositionsInTheWholeText verifies that an error in a script section gives its message as
+// the script raised it and its position in the whole text as a text field shows it, where only "\n" ends a line and
+// each character is one column, whichever form the section runs in, and that a section starting with a hashbang still
+// runs.
+func TestResolveTextReportsErrorPositionsInTheWholeText(t *testing.T) {
+	c := check.New(t)
+	for _, one := range []struct{ text, want string }{
+		{text: "Notes\n\n<script>foo(;</script>", want: "Notes\n\nSyntaxError: Unexpected token ; at 3:13"},
+		{text: "<script>1 +\n1</script>\n<script>foo(;</script>", want: "2\nSyntaxError: Unexpected token ; at 3:13"},
+		{text: "Costs <script>foo(;</script> points", want: "Costs SyntaxError: Unexpected token ; at 1:19 points"},
+		{text: "<script>\"é\"; foo(;</script>", want: "SyntaxError: Unexpected token ; at 1:18"},
+		{text: "Notes\n<script>throw new Error(\"Error: x\")</script>", want: "Notes\nError: x at 2:15"},
+		{text: "Notes\n\n<script>throw 'x <eval>: y'</script>", want: "Notes\n\nx <eval>: y at 3:9"},
+		{text: "Notes\n\n<script>eval('foo(;')</script>", want: "Notes\n\nSyntaxError: Unexpected token ; at 3:13"},
+		{text: "Notes\n\n<script>new Function('foo(;')</script>", want: "Notes\n\nSyntaxError: Unexpected token ; at 3:9"},
+		{
+			text: "Notes\n\n<script>throw new Error('x at <eval>:1:5')</script>",
+			want: "Notes\n\nError: x at <eval>:1:5 at 3:15",
+		},
+		{text: "<script>'a\u2028b'\nfoo()</script>", want: "ReferenceError: foo is not defined at 2:4"},
+		{text: "<script>'a'\rfoo()</script>", want: "ReferenceError: foo is not defined at 1:15"},
+		{text: "<script>if (true) return foo()</script>", want: "ReferenceError: foo is not defined at 1:29"},
+		{text: "Notes\n<script>#!x\n1</script>", want: "Notes\n1"},
+		{text: "Notes\n\n<script>#!x\nfoo()</script>", want: "Notes\n\nReferenceError: foo is not defined at 4:4"},
+	} {
+		c.Equal(one.want, ResolveText(NewEntity(), ScriptSelfProvider{}, one.text), one.text)
+	}
+}
+
 // SuppressScriptResolveErrorLogging silences the error logging a failed script resolution would otherwise produce only
 // while the supplied function runs, and nests correctly.
 func TestSuppressScriptResolveErrorLogging(t *testing.T) {
@@ -530,30 +559,46 @@ func TestSuppressScriptResolveErrorLogging(t *testing.T) {
 	c.Equal(int32(1), count.Load(), "error logging should resume after suppression returns")
 }
 
-// Converting a script's result to a string happens while the runtime is still checked out and the timeout still armed.
-// Turning an object into a string runs its toString, so a toString that never returns must be cut short by the
-// per-script time limit and reported as a timeout rather than hanging the application.
-func TestScriptResultConversionHonorsTimeout(t *testing.T) {
+// Converting what a script hands back to text, its result or a value it throws, can run the script's own code: an
+// object's toString, or a getter for an error's name or message. That happens while the runtime is still checked out
+// and the timeout still armed, so code that never returns is cut short and reported as a timeout, and a value whose
+// conversion throws is reported as such, rather than hanging or crashing the caller.
+func TestScriptValueConversionIsGuarded(t *testing.T) {
 	c := check.New(t)
 	prev := scriptExecTimeLimitOverride.Load()
 	SetScriptExecTimeLimitForTesting(fxp.Tenth)
 	defer scriptExecTimeLimitOverride.Store(prev)
 	DiscardGlobalResolveCache()
 	defer DiscardGlobalResolveCache()
-
-	done := make(chan string, 1)
-	go func() {
-		done <- ResolveScript(nil, ScriptSelfProvider{}, "({toString: function() { for (;;); }})")
-	}()
-	select {
-	case result := <-done:
-		c.HasPrefix(result, "script execution timed out")
-	case <-time.After(30 * time.Second):
-		t.Fatal("conversion of the script result was not interrupted by the timeout")
+	const timedOut = "script execution timed out (limited to 0.1 seconds)"
+	for _, one := range []struct{ script, want string }{
+		{script: "({toString: function() { return 'converted' }})", want: "converted"},
+		{script: "({toString: function() { for (;;); }})", want: timedOut},
+		{script: "throw {toString() { for (;;); }}", want: timedOut},
+		{script: "throw {get name() { for (;;); }, message: 'x'}", want: timedOut},
+		{script: "throw Object.create(null)", want: "script threw a value that cannot be shown as text at 1:1"},
+		{script: "throw {toString() { throw 1 }}", want: "script threw a value that cannot be shown as text at 1:1"},
+		{
+			script: "({toString() { throw Object.create(null) }})",
+			want:   "script threw a value that cannot be shown as text at 1:16",
+		},
+	} {
+		done := make(chan string, 1)
+		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					done <- fmt.Sprintf("panic: %T", r)
+				}
+			}()
+			done <- ResolveScript(nil, ScriptSelfProvider{}, one.script)
+		}()
+		select {
+		case result := <-done:
+			c.Equal(one.want, result, one.script)
+		case <-time.After(30 * time.Second):
+			t.Errorf("%s: converting the script's value was not interrupted by the timeout", one.script)
+		}
 	}
-
-	// A well-behaved object result is still converted normally.
-	c.Equal("converted", ResolveScript(nil, ScriptSelfProvider{}, "({toString: function() { return 'converted' }})"))
 }
 
 // TestScriptStoppedForPrereqsLeavesSheetResult verifies that a script stopped before it could answer while run as the
@@ -940,6 +985,11 @@ func TestScriptEvalSemantics(t *testing.T) {
 	c.NoError(err)
 	c.Equal("undefined", v)
 
+	// A hashbang may start a text with a top-level return, as it may any other.
+	v, err = runScript(0, "#!x\nreturn 6 * 7")
+	c.NoError(err)
+	c.Equal("42", v)
+
 	// A return inside a nested function leaves the text a script, whose value is still that of its last expression.
 	v, err = runScript(0, "function gcsSix() { return 6 }\ngcsSix() * 7")
 	c.NoError(err)
@@ -955,19 +1005,11 @@ func TestScriptEvalSemantics(t *testing.T) {
 	c.HasError(err)
 	c.Contains(err.Error(), "gcsUndeclared is not defined")
 
-	// Another syntax error in a text with a top-level return is reported rather than the return. The line number is
-	// that of the text, since the text starts on the wrapper's first line.
+	// Another syntax error in a text with a top-level return is reported rather than the return, at its position in the
+	// text.
 	_, err = runScript(0, "return 1;\nfoo(;")
 	c.HasError(err)
-	c.Contains(err.Error(), "SyntaxError")
-	c.NotContains(err.Error(), illegalReturnMessage)
-	syntaxErr, ok := errors.AsType[*goja.CompilerSyntaxError](err)
-	c.True(ok && syntaxErr.File != nil, "expected a syntax error with a position, got %v", err)
-	if ok && syntaxErr.File != nil {
-		pos := syntaxErr.File.Position(syntaxErr.Offset)
-		c.Equal(2, pos.Line)
-		c.Equal(5, pos.Column)
-	}
+	c.Equal("SyntaxError: Unexpected token ; at 2:5", err.Error())
 }
 
 // Covers the shared resolution path: text the parser accepts is returned as it stands, anything else is run as a script

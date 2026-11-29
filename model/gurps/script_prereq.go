@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"hash"
 	"strings"
+	"unicode"
 
 	"github.com/richardwilkes/gcs/v5/model/gurps/enums/prereq"
 	"github.com/richardwilkes/gcs/v5/model/nameable"
@@ -154,10 +155,10 @@ func (s *ScriptPrereq) evaluateScript(entity *Entity, exclude any) (result Check
 	if na, ok := exclude.(nameable.Accesser); ok {
 		script = nameable.Apply(script, na.NameableReplacements())
 	}
-	script = strings.TrimSpace(script)
-	if script != "" && !strings.HasPrefix(script, scriptStart) {
-		script = scriptStart + script + scriptEnd
-	}
+	// The space around the script is not part of it, but an error still gives its position in the script as written.
+	trimmed := strings.TrimLeftFunc(script, unicode.IsSpace)
+	lead := script[:len(script)-len(trimmed)]
+	script = strings.TrimRightFunc(trimmed, unicode.IsSpace)
 	var self ScriptSelfProvider
 	switch what := exclude.(type) {
 	case *Equipment:
@@ -169,7 +170,15 @@ func (s *ScriptPrereq) evaluateScript(entity *Entity, exclude any) (result Check
 	case *Trait:
 		self = deferredNewScriptTrait(what)
 	}
-	text, failed := resolveText(entity, self, script)
+	var text string
+	var failed bool
+	if strings.HasPrefix(script, scriptStart) {
+		// The text before the first section is kept as it is, so the lead is the start of the result.
+		text, failed = resolveText(entity, self, lead+script)
+		text = strings.TrimPrefix(text, lead)
+	} else if script != "" {
+		text, failed = resolveScriptAfter(entity, self, lead, script)
+	}
 	switch {
 	case failed:
 		return CheckFailed, text

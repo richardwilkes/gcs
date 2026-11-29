@@ -143,11 +143,20 @@ func (p *sentenceRows[T]) makeReadOnly() {
 	}
 }
 
+// viewOnlyHolder is a panel holding controls that edit nothing, such as guide buttons.
+type viewOnlyHolder interface {
+	viewOnlyControls() []*unison.Panel
+}
+
 // disableAllBut disables the panel and everything within it, other than the panels keep says to leave alone, along
-// with everything within those.
+// with everything within those, and the controls of each viewOnlyHolder.
 func disableAllBut(panel *unison.Panel, keep func(*unison.Panel) bool) {
 	if keep(panel) {
 		return
+	}
+	if holder, ok := panel.Self.(viewOnlyHolder); ok {
+		controls, inner := holder.viewOnlyControls(), keep
+		keep = func(p *unison.Panel) bool { return slices.Contains(controls, p) || inner(p) }
 	}
 	panel.SetEnabled(false)
 	for _, child := range panel.Children() {

@@ -371,7 +371,7 @@ the page instead.`, mod.Option.String()))
 
 	d.pageNumberField = unison.NewField()
 	d.pageNumberField.SetEnabled(false)
-	d.pageNumberField.SetMinimumTextWidthUsing("1000")
+	setMinimumTextWidthUsing(d.pageNumberField, "1000")
 	d.pageNumberField.ModifiedCallback = func(_, after *unison.FieldState) {
 		if d.noUpdate || d.pdf == nil {
 			return
@@ -473,7 +473,7 @@ the page instead.`, mod.Option.String()))
 
 func (d *PDFDockable) syncPageCountDependents() {
 	d.pageNumberField.SetEnabled(true)
-	d.pageNumberField.SetMinimumTextWidthUsing(d.pageLabels...)
+	setMinimumTextWidthUsing(d.pageNumberField, d.pageLabels...)
 	d.pageNumberField.Parent().MarkForLayoutAndRedraw()
 }
 

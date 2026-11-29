@@ -98,6 +98,8 @@ func initNoteEditor(e *editor[*gurps.Note, *gurps.NoteEditData], content *unison
 			return fd
 		},
 	}
+	// addScriptField measured the minimum width in the default field font.
+	field.SetMinimumTextWidthUsing(scriptWidthPrototype)
 
 	addTagsLabelAndField(content, &e.editorData.Tags)
 	addPreconfigurable(e, content)

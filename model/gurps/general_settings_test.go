@@ -135,6 +135,7 @@ func TestUpdateCheckSettings(t *testing.T) {
 	c.NotContains(string(data), "library_update_check", "the default library update check isn't written")
 	c.NotContains(string(data), "focus_for_reading", "the default focus for reading isn't written")
 	c.NotContains(string(data), "initial_list_locked", "the default list locking isn't written")
+	c.NotContains(string(data), "show_script_line_numbers", "the default script line numbering isn't written")
 }
 
 // TestInitialSheetPaginatedDefaultsToOn verifies that sheets open as pages unless the user has turned that off: new

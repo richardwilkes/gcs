@@ -175,12 +175,13 @@ The Ranged Attack Editor includes the following fields:
 
 The toolbar above the attack editor gives you quick access to common actions:
 
-| Button                                                  | Name                | Description                                                        |
-|:--------------------------------------------------------|---------------------|--------------------------------------------------------------------|
-| ![help](images/icons/help.svg)                          | **Help**            | Opens this page from the User Guide.                               |
-| 100%                                                    | **Scale**           | Adjusts the display size of the attack editor.                     |
-| ![apply changes](images/icons/applyChanges.svg)         | **Apply Changes**   | Saves and closes the attack editor (`Ctrl+Return` / `Cmd+Return`). |
-| ![discard changes](images/icons/discardChanges.svg)     | **Discard Changes** | Exits without saving changes (`Escape`).                           |
+| Button                                                  | Name                                   | Description                                                                                                                                                   |
+|:--------------------------------------------------------|----------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| ![help](images/icons/help.svg)                          | **Help**                               | Opens this page from the User Guide.                                                                                                                          |
+| 100%                                                    | **Scale**                              | Adjusts the display size of the attack editor.                                                                                                                |
+| ![apply changes](images/icons/applyChanges.svg)         | **Apply Changes**                      | Saves and closes the attack editor (`Ctrl+Return` / `Cmd+Return`).                                                                                            |
+| ![discard changes](images/icons/discardChanges.svg)     | **Discard Changes**                    | Exits without saving changes (`Escape`).                                                                                                                      |
+| ![line numbers](images/icons/lineNumbers.svg)           | **Show line numbers in script fields** | Turns line numbers on or off in every field that holds a script, so you can find the line a script error names. See the [Scripting Guide](Scripting%20Guide). |
 
 ---
 

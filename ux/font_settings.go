@@ -11,6 +11,7 @@ package ux
 
 import (
 	"io/fs"
+	"slices"
 
 	"github.com/richardwilkes/gcs/v5/model/fonts"
 	"github.com/richardwilkes/gcs/v5/model/gurps"
@@ -116,11 +117,12 @@ func (d *fontSettingsDockable) sync() {
 		fp.FontModifiedCallback = saved
 	}
 	if changed {
-		// The cell panels, the widths memoized for the page reference columns and the markdown views were measured with
-		// the old fonts.
+		// The cell panels, the widths memoized for the page reference columns, the markdown views and the minimum
+		// widths of the fields were measured with the old fonts.
 		invalidateDisplayData()
 		invalidateCellPanels()
 		rebuildMarkdownViews()
+		remeasureMinimumTextWidths()
 		unison.ThemeChanged()
 	}
 }
@@ -129,12 +131,55 @@ func (d *fontSettingsDockable) applyFont(index int, fd unison.FontDescriptor) {
 	f := fonts.CurrentFonts()[index].Font
 	if f.Descriptor() != fd {
 		f.Font = fd.Font()
-		// The cell panels, the widths memoized for the page reference columns and the markdown views were measured with
-		// the old fonts.
+		// The cell panels, the widths memoized for the page reference columns, the markdown views and the minimum
+		// widths of the fields were measured with the old fonts.
 		invalidateDisplayData()
 		invalidateCellPanels()
 		rebuildMarkdownViews()
+		remeasureMinimumTextWidths()
 		unison.ThemeChanged()
+	}
+}
+
+// minimumTextWidthKey is the client data key of the function that sets a field's MinimumTextWidth; see
+// measureMinimumTextWidth.
+const minimumTextWidthKey = "minimum_text_width"
+
+// measureMinimumTextWidth calls measure, which sets the field's MinimumTextWidth, and keeps it so that
+// remeasureMinimumTextWidths can call it again after a change of fonts.
+func measureMinimumTextWidth(field *unison.Field, measure func()) {
+	field.ClientData()[minimumTextWidthKey] = measure
+	measure()
+}
+
+// setMinimumTextWidthUsing calls the field's SetMinimumTextWidthUsing with the candidates, now and after each change of
+// fonts; see measureMinimumTextWidth.
+func setMinimumTextWidthUsing(field *unison.Field, candidates ...string) {
+	candidates = slices.Clone(candidates)
+	measureMinimumTextWidth(field, func() { field.SetMinimumTextWidthUsing(candidates...) })
+}
+
+// remeasureMinimumTextWidths measures the MinimumTextWidth of each field sized by measureMinimumTextWidth, within a
+// window or a dockable awaiting one, again in the font it now draws in, and marks the field for layout.
+func remeasureMinimumTextWidths() {
+	var walk func(p *unison.Panel)
+	walk = func(p *unison.Panel) {
+		// Only a field has a MinimumTextWidth, so the client data of other panels is left unallocated.
+		if _, isField := p.Self.(interface{ SetMinimumTextWidthUsing(...string) }); isField {
+			if measure, ok := p.ClientData()[minimumTextWidthKey].(func()); ok {
+				measure()
+				p.MarkForLayoutRecursivelyUpward()
+			}
+		}
+		for _, child := range p.Children() {
+			walk(child)
+		}
+	}
+	for _, wnd := range unison.Windows() {
+		walk(wnd.Content())
+	}
+	for _, d := range dockablesAwaitingWindows {
+		walk(d.AsPanel())
 	}
 }
 

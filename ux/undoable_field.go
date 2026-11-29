@@ -134,6 +134,12 @@ func (f *undoableField[T]) SetMarksModified(marksModified bool) {
 	f.marksModified = marksModified
 }
 
+// SetMinimumTextWidthUsing sets the MinimumTextWidth from the widest of the candidates, as the unison.Field method it
+// hides does, and does so again after each change of fonts; see setMinimumTextWidthUsing.
+func (f *undoableField[T]) SetMinimumTextWidthUsing(candidates ...string) {
+	setMinimumTextWidthUsing(f.Field, candidates...)
+}
+
 // withoutUndo has the field leave undo to its setter, returning the field.
 func (f *undoableField[T]) withoutUndo() *unison.Field {
 	f.skipUndo = true

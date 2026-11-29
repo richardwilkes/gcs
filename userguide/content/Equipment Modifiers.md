@@ -19,14 +19,14 @@ descending](images/icons/sortDescending.svg).
 
 | Column                                                    | Description                                                                                                                                                       |
 |-----------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| **![enabled](images/icons/applyChanges.svg)**         | If checked, the modifier is **enabled** and its effects apply to the item.                                                                                        |
-| **Equipment Modifier**                                    | The modifier’s name and any notes. Select the chevron ![notes expand](images/icons/notesExpand.svg) to show or hide the notes.                                |
+| **![enabled](images/icons/applyChanges.svg)**             | If checked, the modifier is **enabled** and its effects apply to the item.                                                                                        |
+| **Equipment Modifier**                                    | The modifier’s name and any notes. Select the chevron ![notes expand](images/icons/notesExpand.svg) to show or hide the notes.                                    |
 | **TL**                                                    | The Tech Level.                                                                                                                                                   |
 | **Cost Adjustment**                                       | The calculated adjustment to the equipment’s monetary cost.                                                                                                       |
 | **Weight Adjustment**                                     | The calculated adjustment to the equipment's weight.                                                                                                              |
 | **Tags**                                                  | Tags used to help organize modifiers.                                                                                                                             |
-| **![page reference](images/icons/pageReference.svg)** | Page reference for the modifier. See [Page References](Page%20References).                                                                                        |
-| **![source](images/icons/source.svg)**                | Tracks whether the modifier matches the library it came from. See _Master Library Syncing_ in [Character Sheet Overview](Character%20Sheet%20Overview).           |
+| **![page reference](images/icons/pageReference.svg)**     | Page reference for the modifier. See [Page References](Page%20References).                                                                                        |
+| **![source](images/icons/source.svg)**                    | Tracks whether the modifier matches the library it came from. See _Master Library Syncing_ in [Character Sheet Overview](Character%20Sheet%20Overview).           |
 
 ## Adding equipment modifiers
 
@@ -82,27 +82,27 @@ Save your changes when you're done from the **Equipment Modifier Editor toolbar*
 
 The Equipment Modifier Editor includes the following fields:
 
-| Equipment Modifier field          | Description                                                                                                                                            |
-|-----------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------|
-| **Name**                          | The equipment modifier's name.                                                                                                                         |
-| **Show in title notes**           | If checked, the modifier is listed in parentheses after the item's name, instead of in the item's notes.                                               |
-| **Tech Level**                    | The Tech Level.                                                                                                                                        |
-| **Notes**                         | Notes about what the equipment modifier does. These appear with the equipment on your character sheet. Supports [Markdown](Markdown%20Guide).          |
-| **Show notes in owner's notes**   | If checked (the default), the modifier's notes appear in the item's notes. Clear it to list the modifier by name only.                                 |
-| **Show notes in attack usage**    | If checked, the notes also appear in the usage notes of the item's attacks.                                                                            |
-| **VTT Notes**                     | Notes for use in your Virtual Tabletop system. See your VTT’s documentation.                                                                           |
-| **Enabled**                       | If checked, the modifier is active and applies its effects.                                                                                            |
-| **Cost Modifier**                 | Adjusts the item’s monetary cost. See **Cost and Weight Modifiers** section below.                                                                     |
-| **Weight Modifier**               | Adjusts the item’s weight. See **Cost and Weight Modifiers** section below.                                                                            |
-| **Per Level**                     | If checked, applies the cost/weight change for each level of the equipment.                                                                            |
-| **Per Pound**                     | If checked, applies the cost change for each pound the equipment weighs.                                                                               |
-| **Tags**                          | Comma-separated [Tags](Tags) to help organize modifiers.                                                                                               |
-| **Page Reference**                | Page number for the modifier. See [Page References](Page%20References) for details.                                                                    |
-| **Page Highlight**                | Text to highlight in the PDF. Leave blank unless the default highlights fail.                                                                          |
-| **Nameables**                     | Defines the `@code@` placeholders the modifier uses, and shows which are defined by the item it belongs to. See [Substitutions](Substitutions).        |
-| **Features**                      | Lists attribute, condition, skill, spell, reaction, or attack changes applied by the modifier. See [Features](Features) for details.                   |
-| **Melee Attack Usage**            | Melee attacks the modifier gives the item while enabled, shown under the item's name. See [Melee and Ranged Weapons](Melee%20and%20Ranged%20Weapons).  |
-| **Ranged Attack Usage**           | Ranged attacks the modifier gives the item while enabled, shown under the item's name. See [Melee and Ranged Weapons](Melee%20and%20Ranged%20Weapons). |
+| Equipment Modifier field          | Description                                                                                                                                                                                                                                                            |
+|-----------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **Name**                          | The equipment modifier's name.                                                                                                                                                                                                                                         |
+| **Show in title notes**           | If checked, the modifier is listed in parentheses after the item's name, instead of in the item's notes.                                                                                                                                                               |
+| **Tech Level**                    | The Tech Level.                                                                                                                                                                                                                                                        |
+| **Notes**                         | Notes about what the equipment modifier does. These appear with the equipment on your character sheet. Select the Scripting Guide ![scripting guide](images/icons/scriptingGuide.svg) for instructions on including JavaScript. Supports [Markdown](Markdown%20Guide). |
+| **Show notes in owner's notes**   | If checked (the default), the modifier's notes appear in the item's notes. Clear it to list the modifier by name only.                                                                                                                                                 |
+| **Show notes in attack usage**    | If checked, the notes also appear in the usage notes of the item's attacks.                                                                                                                                                                                            |
+| **VTT Notes**                     | Notes for use in your Virtual Tabletop system. See your VTT’s documentation.                                                                                                                                                                                           |
+| **Enabled**                       | If checked, the modifier is active and applies its effects.                                                                                                                                                                                                            |
+| **Cost Modifier**                 | Adjusts the item’s monetary cost. See **Cost and Weight Modifiers** section below.                                                                                                                                                                                     |
+| **Weight Modifier**               | Adjusts the item’s weight. See **Cost and Weight Modifiers** section below.                                                                                                                                                                                            |
+| **Per Level**                     | If checked, applies the cost/weight change for each level of the equipment.                                                                                                                                                                                            |
+| **Per Pound**                     | If checked, applies the cost change for each pound the equipment weighs.                                                                                                                                                                                               |
+| **Tags**                          | Comma-separated [Tags](Tags) to help organize modifiers.                                                                                                                                                                                                               |
+| **Page Reference**                | Page number for the modifier. See [Page References](Page%20References) for details.                                                                                                                                                                                    |
+| **Page Highlight**                | Text to highlight in the PDF. Leave blank unless the default highlights fail.                                                                                                                                                                                          |
+| **Nameables**                     | Defines the `@code@` placeholders the modifier uses, and shows which are defined by the item it belongs to. See [Substitutions](Substitutions).                                                                                                                        |
+| **Features**                      | Lists attribute, condition, skill, spell, reaction, or attack changes applied by the modifier. See [Features](Features) for details.                                                                                                                                   |
+| **Melee Attack Usage**            | Melee attacks the modifier gives the item while enabled, shown under the item's name. See [Melee and Ranged Weapons](Melee%20and%20Ranged%20Weapons).                                                                                                                  |
+| **Ranged Attack Usage**           | Ranged attacks the modifier gives the item while enabled, shown under the item's name. See [Melee and Ranged Weapons](Melee%20and%20Ranged%20Weapons).                                                                                                                 |
 
 ## Cost and Weight Modifiers
 
@@ -153,13 +153,14 @@ For example, a $500 Broadsword with **+2 CF** (Fine quality) costs: `$500 base +
 
 The toolbar above the Equipment Modifier Editor gives you quick access to common actions:
 
-| Button                                                  | Name                    | Description                                                                                             |
-|---------------------------------------------------------|-------------------------|---------------------------------------------------------------------------------------------------------|
-| ![help](images/icons/help.svg)                      | **Help**                | Opens this page from the User Guide.                                                                    |
-| 100%                                                    | **Scale**               | Adjusts the display size of the Equipment Modifier Editor.                                              |
-| ![apply changes](images/icons/applyChanges.svg)     | **Apply Changes**       | Saves and closes the Equipment Modifier Editor (`Ctrl+Return` / `Cmd+Return`).                          |
-| ![discard changes](images/icons/discardChanges.svg) | **Discard Changes**     | Exits without saving changes (`Escape`).                                                                |
-| ![source](images/icons/source.svg)                  | **ID & Library Source** | Shows the modifier's ID and library source, and offers **Sync with Source** and **Clear Source**.       |
+| Button                                                  | Name                                   | Description                                                                                                                                                   |
+|---------------------------------------------------------|----------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| ![help](images/icons/help.svg)                          | **Help**                               | Opens this page from the User Guide.                                                                                                                          |
+| 100%                                                    | **Scale**                              | Adjusts the display size of the Equipment Modifier Editor.                                                                                                    |
+| ![apply changes](images/icons/applyChanges.svg)         | **Apply Changes**                      | Saves and closes the Equipment Modifier Editor (`Ctrl+Return` / `Cmd+Return`).                                                                                |
+| ![discard changes](images/icons/discardChanges.svg)     | **Discard Changes**                    | Exits without saving changes (`Escape`).                                                                                                                      |
+| ![source](images/icons/source.svg)                      | **ID & Library Source**                | Shows the modifier's ID and library source, and offers **Sync with Source** and **Clear Source**.                                                             |
+| ![line numbers](images/icons/lineNumbers.svg)           | **Show line numbers in script fields** | Turns line numbers on or off in every field that holds a script, so you can find the line a script error names. See the [Scripting Guide](Scripting%20Guide). |
 
 ---
 

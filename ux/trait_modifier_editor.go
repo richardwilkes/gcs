@@ -35,7 +35,7 @@ func initTraitModifierEditor(e *editor[*gurps.TraitModifier, *gurps.TraitModifie
 	}
 	addNameLabelAndField(content, &e.editorData.Name)
 	addModifierShowInTitleCheckBox(content, &e.editorData.ShowInTitle)
-	addLabelAndMultiLineStringField(content, i18n.Text("Notes"), "", &e.editorData.LocalNotes)
+	addNotesLabelAndField(content, &e.editorData.LocalNotes)
 	addModifierNotesCheckBoxes(content, &e.editorData.HideNotes, &e.editorData.ShowNotesOnWeapon)
 	addVTTNotesLabelAndField(content, &e.editorData.VTTNotes)
 	content.AddChild(unison.NewPanel())

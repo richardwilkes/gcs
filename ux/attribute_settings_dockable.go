@@ -97,8 +97,8 @@ func (d *attributeSettingsDockable) Rebuild(_ bool) {
 	d.sync()
 }
 
-// addToToolbar adds the Add Attribute button and the button that expands or collapses every row after the standard
-// buttons.
+// addToToolbar adds the Add Attribute button, the button that expands or collapses every row and the line numbers
+// toggle after the standard buttons.
 func (d *attributeSettingsDockable) addToToolbar(toolbar *unison.Panel) {
 	toolbar.AddChild(NewToolbarSeparator())
 
@@ -117,6 +117,8 @@ func (d *attributeSettingsDockable) addToToolbar(toolbar *unison.Panel) {
 	toggleButton.Tooltip = newWrappedTooltip(i18n.Text("Expands/collapses all attribute definitions"))
 	toggleButton.ClickCallback = d.toggleAllExpanded
 	toolbar.AddChild(toggleButton)
+
+	toolbar.AddChild(newLineNumbersToggle())
 }
 
 // addAttribute adds a new attribute definition, gives it a panel, expanded so that it can be edited at once, and

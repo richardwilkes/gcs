@@ -21,6 +21,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/dop251/goja"
 	"github.com/dop251/goja/parser"
@@ -322,9 +323,12 @@ type scriptResolveKey struct {
 // whether such a script is stopped depends on how busy the machine is rather than on the data. A script that ran to
 // completion and threw is different: the data is simply wrong on every machine and every run, so its result is treated
 // as any other. err is set for any resolution that produced no result of the script's own, whether it threw or was
-// stopped, so that the text can be told apart from a result.
+// stopped, so that the text can be told apart from a result. at is the byte offset in the script of where an error
+// arose, or -1 when it gives no position; the position is left out of the text, so that it can be given in whatever
+// the script is shown in (see resolveScriptAfter).
 type scriptResolveResult struct {
 	text      string
+	at        int
 	abandoned bool
 	err       bool
 }
@@ -384,7 +388,7 @@ func DiscardGlobalResolveCache() {
 	clear(scriptResolveFailuresLogged)
 }
 
-// scriptResolveFailure identifies a failed resolution for the purpose of reporting it once; see logScriptResolveFailure.
+// scriptResolveFailure identifies a failed resolution so that it is reported once; see logScriptResolveFailure.
 type scriptResolveFailure struct {
 	kind   string
 	text   string
@@ -477,7 +481,8 @@ func mustSetMember(obj *goja.Object, name string, value any) {
 	}
 }
 
-// ResolveText replaces each embedded <script>...</script> section in the text with the result of resolving it.
+// ResolveText replaces each embedded <script>...</script> section in the text with the result of resolving it. An
+// error in a section gives its position in the whole text.
 func ResolveText(entity *Entity, selfProvider ScriptSelfProvider, text string) string {
 	result, _ := resolveText(entity, selfProvider, text)
 	return result
@@ -489,12 +494,23 @@ func resolveText(entity *Entity, selfProvider ScriptSelfProvider, text string) (
 	if !strings.Contains(text, scriptStart) {
 		return text, false
 	}
-	result = embeddedScriptRegex.ReplaceAllStringFunc(text, func(s string) string {
-		one, sectionFailed := resolveScript(entity, selfProvider, s[len(scriptStart):len(s)-len(scriptEnd)])
+	matches := embeddedScriptRegex.FindAllStringIndex(text, -1)
+	if len(matches) == 0 {
+		return text, false
+	}
+	var buffer strings.Builder
+	pos := 0
+	for _, match := range matches {
+		bodyStart := match[0] + len(scriptStart)
+		one, sectionFailed := resolveScriptAfter(entity, selfProvider, text[:bodyStart],
+			text[bodyStart:match[1]-len(scriptEnd)])
 		failed = failed || sectionFailed
-		return one
-	})
-	return result, failed
+		buffer.WriteString(text[pos:match[0]])
+		buffer.WriteString(one)
+		pos = match[1]
+	}
+	buffer.WriteString(text[pos:])
+	return buffer.String(), failed
 }
 
 // ResolveToNumber resolves the text to a fixed-point number. Text that already parses as a number is used directly;
@@ -671,11 +687,30 @@ func ResolveScript(entity *Entity, selfProvider ScriptSelfProvider, text string)
 // resolveScript is ResolveScript, also returning true when the text is a message describing why no result could be
 // produced rather than the script's result.
 func resolveScript(entity *Entity, selfProvider ScriptSelfProvider, text string) (result string, failed bool) {
+	return resolveScriptAfter(entity, selfProvider, "", text)
+}
+
+// resolveScriptAfter is resolveScript for a script shown after the given text, such as the text before a script
+// section, so that an error gives its position in the two together.
+func resolveScriptAfter(entity *Entity, selfProvider ScriptSelfProvider, before, text string) (string, bool) {
+	resolved := resolveScriptResult(entity, selfProvider, text)
+	if resolved.err && resolved.at >= 0 {
+		return resolved.text + " at " + shownPosition(before+text[:resolved.at]), true
+	}
+	return resolved.text, resolved.err
+}
+
+// resolveScriptResult is resolveScript, giving what the resolution produced.
+func resolveScriptResult(entity *Entity, selfProvider ScriptSelfProvider, text string) scriptResolveResult {
 	depth, leave := enterScriptResolution(entity)
 	defer leave()
 	if depth > maximumAllowedResolvingDepth {
 		noteAbandonedScript(entity)
-		return "script resolution exceeded maximum depth (possible circular reference)", true
+		return scriptResolveResult{
+			text: "script resolution exceeded maximum depth (possible circular reference)",
+			at:   -1,
+			err:  true,
+		}
 	}
 	// A script run as the prerequisites being judged see the sheet, which is a script prerequisite of an item carrying
 	// a grant or one giving an attribute's base or a pool's threshold as those prerequisites see them, sees the item
@@ -706,7 +741,7 @@ func resolveScript(entity *Entity, selfProvider ScriptSelfProvider, text string)
 			// not to trust what it got back.
 			noteAbandonedScript(entity)
 		}
-		return cached.text, cached.err
+		return cached
 	}
 	maxTime := scriptExecTimeLimit()
 	args := []ScriptArg{{
@@ -733,39 +768,171 @@ func resolveScript(entity *Entity, selfProvider ScriptSelfProvider, text string)
 			}
 		}
 	}
+	var result string
 	var err error
 	xos.SafeCall(func() { result, err = runScript(fxp.SecondsToDuration(maxTime), text, args...) },
 		func(panicErr error) { err = panicErr })
-	abandoned := false
+	resolved := scriptResolveResult{text: result, at: -1, err: err != nil}
 	if err != nil {
+		// No script code may run here to turn the error into text, since the runtime may already be running another
+		// script and the timeout has been released; runScript has done that for any error that needs it.
 		//nolint:errcheck // we don't care about the error value here, just the type
 		if _, ok := errors.AsType[*goja.InterruptedError](err); ok {
-			result = fmt.Sprintf("script execution timed out (limited to %v seconds)", maxTime)
-			abandoned = true
+			resolved.text = fmt.Sprintf("script execution timed out (limited to %v seconds)", maxTime)
+			resolved.abandoned = true
 			noteAbandonedScript(entity)
+		} else if scriptErr, isScriptErr := errors.AsType[*scriptError](err); isScriptErr {
+			resolved.text, resolved.at = scriptErr.message, scriptErr.at
 		} else {
-			result = scriptErrorText(err)
+			resolved.text = err.Error()
 		}
 	}
-	if !forPrereqs || abandoned {
-		storeResolvedScript(entity, key, scriptResolveResult{text: result, abandoned: abandoned, err: err != nil})
+	if !forPrereqs || resolved.abandoned {
+		storeResolvedScript(entity, key, resolved)
 	}
-	return result, err != nil
+	return resolved
 }
 
-// scriptErrorText returns the text of the error a script ran into. The eval that runs a script reports one that won't
-// compile with an error whose message already starts with the error's name, which would otherwise be read twice.
-func scriptErrorText(err error) string {
-	text := err.Error()
-	if ex, ok := errors.AsType[*goja.Exception](err); ok {
-		if obj, isObj := ex.Value().(*goja.Object); isObj {
-			name, message := obj.Get("name"), obj.Get("message")
-			if name != nil && message != nil && strings.HasPrefix(message.String(), name.String()+": ") {
-				text = strings.TrimPrefix(text, name.String()+": ")
+// scriptError is an error a script ran into. Its text is taken while the runtime the script ran on is still held, since
+// taking it can run the script's own code; see runScript.
+type scriptError struct {
+	script  string
+	message string
+	// at is the byte offset in script of where the error arose, or -1 when the error gives no position.
+	at int
+}
+
+// Error implements error, giving the error's position in the script.
+func (e *scriptError) Error() string {
+	if e.at < 0 {
+		return e.message
+	}
+	return e.message + " at " + shownPosition(e.script[:e.at])
+}
+
+// scriptUnconvertibleThrow stands in for the text of a value a script threw whose conversion to text threw in turn.
+const scriptUnconvertibleThrow = "script threw a value that cannot be shown as text"
+
+// exceptionError returns the error for an exception raised while running the script text on vm. Turning a thrown object
+// into text runs its code, so this must be called while vm is held and the timeout armed, and panics, as any code run
+// there does, if that code is interrupted.
+func exceptionError(vm *goja.Runtime, text string, ex *goja.Exception) *scriptError {
+	message, named, ok := thrownText(vm, ex.Value())
+	if !ok {
+		message = scriptUnconvertibleThrow
+	}
+	var parts []string
+	if named {
+		parts = evalSyntaxErrorRegex.FindStringSubmatch(message)
+	}
+	if stack := ex.Stack(); len(stack) == 0 || stack[0].SrcName() != scriptEvalWrapperName {
+		// A SyntaxError raised for code the script hands to an eval or Function ends with a position in that code, which
+		// is not shown, so the position of the script's call is given instead.
+		if parts != nil {
+			message = parts[1]
+		}
+		return &scriptError{script: text, message: message, at: frameOffset(text, stack)}
+	}
+	// The eval that runs the script raised it, since the script won't compile, and its message ends with the position.
+	if parts != nil {
+		line, lineErr := strconv.Atoi(parts[2])
+		column, columnErr := strconv.Atoi(parts[3])
+		if lineErr == nil && columnErr == nil {
+			return &scriptError{script: text, message: parts[1], at: gojaOffset(text, line, column, 0)}
+		}
+	}
+	return &scriptError{script: text, message: message, at: -1}
+}
+
+// thrownText returns the text of a value a script threw, or false for ok if converting it threw in turn. An error whose
+// message already starts with its name, as that of a SyntaxError goja raises for code that won't compile does, is not
+// given the name twice, and named is true for it.
+func thrownText(vm *goja.Runtime, value goja.Value) (text string, named, ok bool) {
+	if vm.Try(func() { text = value.String() }) != nil {
+		return "", false, false
+	}
+	if obj, isObj := value.(*goja.Object); isObj {
+		var prefix string
+		// A name or message that can't be read leaves the text as it is.
+		if vm.Try(func() {
+			if name, message := obj.Get("name"), obj.Get("message"); name != nil && message != nil {
+				if p := name.String() + ": "; strings.HasPrefix(message.String(), p) {
+					prefix = p
+				}
+			}
+		}) == nil && prefix != "" {
+			return strings.TrimPrefix(text, prefix), true, true
+		}
+	}
+	return text, false, true
+}
+
+// compileError returns the error for one raised compiling the source made from the script text, of which start is
+// the number of bytes ahead of the text.
+func compileError(text string, start int, err error) error {
+	syntaxErr, ok := errors.AsType[*goja.CompilerSyntaxError](err)
+	if !ok {
+		return err
+	}
+	at := -1
+	if syntaxErr.File != nil {
+		at = min(max(syntaxErr.Offset-start, 0), len(text))
+	}
+	return &scriptError{script: text, message: "SyntaxError: " + syntaxErr.Message, at: at}
+}
+
+// frameOffset returns the byte offset in the script text of the innermost of the stack's frames that lies in it, or -1
+// when none does. Those are the frames of the function the script became, if it became one, and otherwise those of the
+// eval that ran it; see compiledProgram.
+func frameOffset(text string, stack []goja.StackFrame) int {
+	for _, source := range []struct {
+		name  string
+		start int
+	}{{name: scriptFunctionSourceName, start: len(scriptFunctionStart)}, {name: scriptSourceName}} {
+		for i := range stack {
+			if stack[i].SrcName() == source.name {
+				pos := stack[i].Position()
+				return gojaOffset(text, pos.Line, pos.Column, source.start)
 			}
 		}
 	}
-	return text
+	return -1
+}
+
+// gojaOffset returns the byte offset in the script text of a position goja gives, clamped to the text. goja ends a line
+// at "\r\n", "\r", "\n", U+2028 or U+2029 and counts columns in bytes, both from 1; start is the number of bytes of the
+// source compiled that are ahead of the text on its first line.
+func gojaOffset(text string, line, column, start int) int {
+	lineStart := 0
+	for range line - 1 {
+		i := strings.IndexAny(text[lineStart:], "\r\n\u2028\u2029")
+		if i < 0 {
+			return len(text)
+		}
+		lineStart += i
+		if strings.HasPrefix(text[lineStart:], "\r\n") {
+			lineStart += 2
+		} else {
+			_, size := utf8.DecodeRuneInString(text[lineStart:])
+			lineStart += size
+		}
+	}
+	if line == 1 {
+		column -= start
+	}
+	return min(max(lineStart+column-1, 0), len(text))
+}
+
+// shownPosition returns, as "line:column", the position at the end of the given text as a text field shows it, where
+// only "\n" ends a line and each character is a column, apart from those below a space other than tab, which it drops.
+func shownPosition(text string) string {
+	column := 1
+	for _, ch := range text[strings.LastIndexByte(text, '\n')+1:] {
+		if ch >= ' ' || ch == '\t' {
+			column++
+		}
+	}
+	return strconv.Itoa(strings.Count(text, "\n")+1) + ":" + strconv.Itoa(column)
 }
 
 // lookupResolvedScript returns a previously resolved result for the given key. Entity-scoped results live in the
@@ -793,6 +960,26 @@ func storeResolvedScript(entity *Entity, key scriptResolveKey, result scriptReso
 	globalResolveCache[key] = result
 }
 
+// scriptSourceName is the source name goja gives the code an eval runs, such as a script that compiledProgram does not
+// make a function.
+const scriptSourceName = "<eval>"
+
+// scriptEvalWrapperName is the source name of the code that evals a script, which lets exceptionError tell an error
+// raised by the eval call from one raised by the script.
+const scriptEvalWrapperName = "gcs-eval"
+
+// evalSyntaxErrorRegex matches the text thrownText gives a SyntaxError goja raises for code an eval or Function won't
+// compile, capturing the text without the position in that code it ends with and the line and column of that position.
+var evalSyntaxErrorRegex = regexp.MustCompile(
+	`(?s)^(SyntaxError: .*) at ` + regexp.QuoteMeta(scriptSourceName) + `:(\d+):(\d+)$`,
+)
+
+// scriptFunctionSourceName is the source name of the function a script with a top-level return becomes.
+const scriptFunctionSourceName = "gcs-script"
+
+// scriptFunctionStart is the code ahead of a script that becomes a function.
+const scriptFunctionStart = "(function(){"
+
 // compiledProgram returns the compiled program for the given script text, compiling and caching it on first use. The
 // text is evaluated by an eval call inside an anonymous strict-mode function, so the script's value is that of its last
 // expression and any variables it declares are confined to that function. A text that instead hands back its value
@@ -804,28 +991,37 @@ func compiledProgram(text string) (*goja.Program, error) {
 	if program := lookupCompiledProgram(text); program != nil {
 		return program, nil
 	}
-	var src string
+	var name, src string
+	start := 0
 	if hasTopLevelReturn(text) {
-		// The text starts on the wrapper's first line so that the line numbers in error messages match the text; only
-		// columns on that line are offset. The program is compiled strict below, which makes the function strict too.
-		src = "(function(){" + text + "\n})();"
+		// The text starts on the wrapper's first line so that the lines of an error's position match the text; only
+		// columns on that line are offset. A hashbang, which only the very start of a source may hold, becomes a line
+		// comment of the same length. The program is compiled strict below, which makes the function strict too.
+		body := text
+		if strings.HasPrefix(body, "#!") {
+			body = "//" + body[2:]
+		}
+		name = scriptFunctionSourceName
+		start = len(scriptFunctionStart)
+		src = scriptFunctionStart + body + "\n})();"
 	} else {
 		jsBytes, err := jio.Marshal(text)
 		if err != nil {
 			return nil, fmt.Errorf("failed to marshal script text: %w", err)
 		}
+		name = scriptEvalWrapperName
 		src = "(function() { 'use strict'; return eval(" + string(jsBytes) + "); })();"
 	}
 	// Source maps are disabled as they are for the runtimes in the pool, since loading one reads a file or URL named by
 	// the script. The eval form always parses, as the text is a string literal there; a syntax error in a function-body
-	// text surfaces here instead and is returned as is, since it reads like the one eval would have raised.
-	prg, err := goja.Parse("", src, parser.WithDisableSourceMaps)
+	// text surfaces here instead, and is returned with its position in the text, as eval would have raised it.
+	prg, err := goja.Parse(name, src, parser.WithDisableSourceMaps)
 	if err != nil {
-		return nil, err
+		return nil, compileError(text, start, err)
 	}
 	var program *goja.Program
 	if program, err = goja.CompileAST(prg, true); err != nil {
-		return nil, err
+		return nil, compileError(text, start, err)
 	}
 	return storeCompiledProgram(text, program), nil
 }
@@ -897,9 +1093,10 @@ func addToScriptCache(text string, program *goja.Program) {
 // of 0 or less means no timeout. The script text is evaluated as a JavaScript expression or sequence of statements (see
 // compiledProgram), so its value is that of its last expression, unless it uses a top-level `return`, in which case its
 // value is what it returns. The arguments are exposed as globals for the duration of the run and removed again
-// afterwards. The result is converted to a string
-// here, rather than by the caller, because that conversion can itself run script code — an object's `toString` or
-// `valueOf` — which must happen while the runtime is still checked out of the pool and still covered by the timeout.
+// afterwards. The result is converted to a string here, rather than by the caller, because that conversion can itself
+// run script code — an object's `toString` or `valueOf` — which must happen while the runtime is still checked out of
+// the pool and still covered by the timeout. So is the text of an error the script runs into, which is returned as a
+// *scriptError; a timeout is returned as a *goja.InterruptedError.
 func runScript(timeout time.Duration, text string, args ...ScriptArg) (string, error) {
 	program, err := compiledProgram(text)
 	if err != nil {
@@ -941,16 +1138,23 @@ func runScript(timeout time.Duration, text string, args ...ScriptArg) (string, e
 	if timeout > 0 {
 		defer newScriptTimeout(vm, timeout).release()
 	}
+	// A returned error (a timeout interrupt or a script exception) leaves the VM reusable, as does a conversion that
+	// throws, which Try unwinds; only a panic, such as that of a conversion that is interrupted, prevents reaching the
+	// lines that say so and marks it as corrupt.
 	value, err := vm.RunProgram(program)
 	if err != nil {
-		// A returned error (a timeout interrupt or a script exception) leaves the VM reusable; only a panic, which
-		// would prevent reaching this line, marks it as corrupt.
+		if ex, isEx := errors.AsType[*goja.Exception](err); isEx {
+			err = exceptionError(vm, text, ex)
+		}
 		reusable = true
 		return "", err
 	}
-	// This may panic if the value's conversion throws or is interrupted; the VM is then left out of the pool, since a
-	// partially unwound conversion may have left it inconsistent.
-	result := value.String()
+	var result string
+	if ex := vm.Try(func() { result = value.String() }); ex != nil {
+		err = exceptionError(vm, text, ex)
+		reusable = true
+		return "", err
+	}
 	reusable = true
 	return result, nil
 }

@@ -101,3 +101,44 @@ func TestModifierEditorsShowCheckBoxes(t *testing.T) {
 	checkModifierShowCheckBoxes(c, content, &eqp.editorData.ShowInTitle, &eqp.editorData.HideNotes,
 		&eqp.editorData.ShowNotesOnWeapon)
 }
+
+// TestModifierNotesAreScriptFields verifies that the notes of a trait modifier, an equipment modifier and a modifier
+// container, which may hold scripts, are edited in a script field.
+func TestModifierNotesAreScriptFields(t *testing.T) {
+	for _, one := range []struct {
+		name    string
+		content func() *unison.Panel
+	}{
+		{
+			name: "trait modifier",
+			content: func() *unison.Panel {
+				_, content := buildEditorContent(nil, gurps.NewTraitModifier(nil, nil, false), initTraitModifierEditor)
+				return content
+			},
+		},
+		{
+			name: "equipment modifier",
+			content: func() *unison.Panel {
+				_, content := buildEditorContent(nil, gurps.NewEquipmentModifier(nil, nil, false),
+					initEquipmentModifierEditor)
+				return content
+			},
+		},
+		{
+			name: "modifier container",
+			content: func() *unison.Panel {
+				_, content := buildEditorContent(nil, gurps.NewTraitModifier(nil, nil, true), initTraitModifierEditor)
+				return content
+			},
+		},
+	} {
+		t.Run(one.name, func(t *testing.T) {
+			row := panelBesideLabel(one.content(), "Notes")
+			if row == nil {
+				t.Fatal("the editor must have a Notes field")
+			}
+			_, ok := row.Self.(*scriptFieldRow)
+			check.New(t).True(ok, "the notes are edited in a script field")
+		})
+	}
+}

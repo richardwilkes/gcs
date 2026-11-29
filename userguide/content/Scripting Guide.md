@@ -28,6 +28,11 @@ A [prerequisite](Prerequisites) can also be a script. There, the script's last v
 means the requirement is met, `false` means it isn't, and any other text means it isn't, with that text shown as the
 reason.
 
+**Show line numbers in script fields** ![line numbers](images/icons/lineNumbers.svg), in the toolbar of an editor that
+holds a script field, numbers the lines of its scripts, so you can find the line an error names. It turns line numbers
+on or off in every script field at once, and the choice is kept. [General Settings](General%20Settings) has the same
+switch.
+
 ## Globals
 
 When your JavaScript code is called, the following globals are available for you to use:
@@ -70,4 +75,5 @@ while `$st.current` gives the value with them (a pool's current points). See [At
   seconds by default) is stopped, and the field reports that the script timed out.
 - A script whose value depends on itself, directly or through other fields, is stopped after 20 levels and reports a
   possible circular reference.
-- An error thrown by a script becomes the field's text, so mistakes are easy to spot.
+- An error thrown by a script becomes the field's text, so mistakes are easy to spot. The line in an error's position,
+  the 3 in `3:5`, is the field's own line, as numbered beside the field when line numbers are turned on.

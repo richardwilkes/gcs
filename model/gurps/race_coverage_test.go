@@ -26,7 +26,7 @@ func TestRace(t *testing.T) {
 	t.Run("ScriptResolveFailureLogConcurrency", TestScriptResolveFailureLogConcurrency)
 	t.Run("EntitylessScriptDepthIsPerGoroutine", TestEntitylessScriptDepthIsPerGoroutine)
 	t.Run("CurrentGoroutineID", TestCurrentGoroutineID)
-	t.Run("ScriptResultConversionHonorsTimeout", TestScriptResultConversionHonorsTimeout)
+	t.Run("ScriptValueConversionIsGuarded", TestScriptValueConversionIsGuarded)
 	t.Run("ScriptTimeoutDoesNotAffectNextRun", TestScriptTimeoutDoesNotAffectNextRun)
 	t.Run("ScriptExecTimeLimitOverride", TestScriptExecTimeLimitOverride)
 	t.Run("ScriptStoppedForPrereqsLeavesSheetResult", TestScriptStoppedForPrereqsLeavesSheetResult)
