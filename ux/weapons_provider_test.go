@@ -42,7 +42,7 @@ func TestOpeningASheetWeaponOpensItsEditorInsideItsOwners(t *testing.T) {
 				entity.Traits = []*gurps.Trait{trait}
 				return weapon
 			},
-			check: ownWeaponEditorsCheck[*gurps.Trait](func(d *gurps.TraitEditData) []*gurps.Weapon { return d.Weapons }),
+			check: ownWeaponEditorsCheck(func(d *gurps.TraitEditData) []*gurps.Weapon { return d.Weapons }),
 		},
 		{
 			name: "skill",
@@ -54,7 +54,7 @@ func TestOpeningASheetWeaponOpensItsEditorInsideItsOwners(t *testing.T) {
 				entity.Skills = []*gurps.Skill{skill}
 				return weapon
 			},
-			check: ownWeaponEditorsCheck[*gurps.Skill](func(d *gurps.SkillEditData) []*gurps.Weapon { return d.Weapons }),
+			check: ownWeaponEditorsCheck(func(d *gurps.SkillEditData) []*gurps.Weapon { return d.Weapons }),
 		},
 		{
 			name: "spell",
@@ -66,7 +66,7 @@ func TestOpeningASheetWeaponOpensItsEditorInsideItsOwners(t *testing.T) {
 				entity.Spells = []*gurps.Spell{spell}
 				return weapon
 			},
-			check: ownWeaponEditorsCheck[*gurps.Spell](func(d *gurps.SpellEditData) []*gurps.Weapon { return d.Weapons }),
+			check: ownWeaponEditorsCheck(func(d *gurps.SpellEditData) []*gurps.Weapon { return d.Weapons }),
 		},
 		{
 			// The sheet lists the weapons of equipment that isn't carried only when it shows them all, and they are
@@ -81,7 +81,7 @@ func TestOpeningASheetWeaponOpensItsEditorInsideItsOwners(t *testing.T) {
 				entity.OtherEquipment = []*gurps.Equipment{eqp}
 				return weapon
 			},
-			check: ownWeaponEditorsCheck[*gurps.Equipment](func(d *gurps.EquipmentEditData) []*gurps.Weapon { return d.Weapons }),
+			check: ownWeaponEditorsCheck(func(d *gurps.EquipmentEditData) []*gurps.Weapon { return d.Weapons }),
 		},
 		{
 			name: "trait modifier",
@@ -95,7 +95,7 @@ func TestOpeningASheetWeaponOpensItsEditorInsideItsOwners(t *testing.T) {
 				entity.Traits = []*gurps.Trait{trait}
 				return weapon
 			},
-			check: modifierWeaponEditorsCheck[*gurps.Trait, *gurps.TraitEditData, *gurps.TraitModifier](
+			check: modifierWeaponEditorsCheck(
 				func(d *gurps.TraitEditData) []*gurps.TraitModifier { return d.Modifiers },
 				func(d *gurps.TraitModifierEditData) []*gurps.Weapon { return d.Weapons },
 			),
@@ -112,7 +112,7 @@ func TestOpeningASheetWeaponOpensItsEditorInsideItsOwners(t *testing.T) {
 				entity.CarriedEquipment = []*gurps.Equipment{eqp}
 				return weapon
 			},
-			check: modifierWeaponEditorsCheck[*gurps.Equipment, *gurps.EquipmentEditData, *gurps.EquipmentModifier](
+			check: modifierWeaponEditorsCheck(
 				func(d *gurps.EquipmentEditData) []*gurps.EquipmentModifier { return d.Modifiers },
 				func(d *gurps.EquipmentModifierEditData) []*gurps.Weapon { return d.Weapons },
 			),

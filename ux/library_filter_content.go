@@ -373,7 +373,7 @@ func newLibraryFilterContent[T gurps.Node[T]](d *LibraryFilterDockable, key stri
 	}
 	c.Self = c
 	var table *unison.Table[*Node[T]]
-	c.header, table = NewNodeTable[T](c.decorator, nil)
+	c.header, table = NewNodeTable(c.decorator, nil)
 	c.initListFilterControls(table, c.decorator,
 		func(row *Node[T], text string) bool {
 			// A word of a file's name would otherwise match every row of the file.

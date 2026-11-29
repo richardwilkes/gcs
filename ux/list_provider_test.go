@@ -194,7 +194,7 @@ func TestRootRowsReturnsTheTablesOwnRows(t *testing.T) {
 			// Reuse switched off for the page provider too, which must then behave as one off a page.
 			tp.reuse = nil
 		}
-		p.SetTable(unison.NewTable[*Node[*gurps.Trait]](p))
+		p.SetTable(unison.NewTable(p))
 		first, second := p.RootRows(), p.RootRows()
 		c.Equal(2, len(first), "the provider must return a row for each trait")
 		for i := range first {

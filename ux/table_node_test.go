@@ -1499,7 +1499,7 @@ func TestNodeTakesExtraColumnsFromTheModel(t *testing.T) {
 	trait.PageRef = "B34"
 	list := &traitListProvider{}
 	list.SetTraitList([]*gurps.Trait{trait})
-	table := newProviderTable[*gurps.Trait](&extraColumnTestProvider{TableProvider: NewTraitsProvider(list, false)})
+	table := newProviderTable(&extraColumnTestProvider{TableProvider: NewTraitsProvider(list, false)})
 	ids := []int{gurps.TraitDescriptionColumn, gurps.PageRefCellAlias, extraColumnTestID}
 	table.Columns = make([]unison.ColumnInfo, len(ids))
 	for i, id := range ids {
