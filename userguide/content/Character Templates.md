@@ -14,8 +14,9 @@ Templates can represent:
 
 When you apply a template to a character, its contents (including spent points) are copied into the character sheet. If
 the template has **choices**, **modifiers** to pick, or **substitutions** to fill in, GCS walks you through them first,
-in that order, and then asks about any ancestry it adds. Canceling any of the questions leaves the sheet as it was, and
-the whole application is a single undoable step.
+in that order, and then asks about any ancestry it adds. **Back** returns from any of the first three to the one before
+it (see [Going back](#going-back)). Canceling any of the questions leaves the sheet as it was, and the whole application
+is a single undoable step.
 
 ## Creating a template
 
@@ -75,6 +76,9 @@ When you apply the template, GCS presents a picker for each choice:
   the template is applied.
 - **Auto Pick** makes the picks still open at random, within the choice's rule, and moves on. **Auto Pick All** does
   the same, and then also for every choice and modifier prompt still to come (see **Picking at random** below).
+- **Back** returns to the previous picker as you left it, even one for another list, so you can change your picks
+  there. What you checked here is set aside until this picker comes up again. The first picker has no **Back**, nor
+  does one opened from a button inside another. See [Going back](#going-back).
 
 Only a template can hold choices: copying a choice to a character sheet makes the choice on the way, so only the picked
 options arrive.
@@ -100,6 +104,28 @@ a random option to each required modifier choice in the modifier prompts that fo
 whose rule can't be met at random still opens its picker for you, and modifier prompts with nothing required,
 substitution prompts, and the ancestry question still appear. A picker or modifier prompt opened from a button inside a
 picker offers only **Auto Pick**.
+
+### Going back
+
+Once you've answered one of the pickers, modifier prompts, or substitutions prompts, each of them that follows offers
+**Back**, which returns to the one you answered before it as you left it, whichever kind it is and whatever list it is
+for. A modifier prompt returns with the modifiers you picked and its place in the count, such as _2 of 5_, and a
+substitutions prompt with what you entered. From there you can change your answer and go on, or go back again.
+
+- What you set in the prompt you went back from is kept in case it comes up again: checked options stay checked,
+  picked modifiers stay picked, and what you entered in a substitutions prompt stays in the fields it still has. Until
+  then it counts for nothing: picks made at random in that prompt's place don't build on it, and neither the picker you
+  return to nor a picker or modifier prompt opened from a button inside one shows it. Checked options start over
+  instead if anything in their choice was changed in the meantime, and picked modifiers if the item's modifiers were,
+  such as from a button inside a picker.
+- Going on asks about your answers as they now stand: picking other options brings up the modifier prompts of those
+  options instead, and turning a modifier off leaves out the substitutions it needed.
+- Picks made at random since the prompt you return to are taken back, and returning to the prompt where you chose
+  **Auto Pick All** takes that back too. A prompt you closed with **Auto Pick** returns with its random picks showing.
+
+The first of these prompts has no **Back**, nor does a picker or modifier prompt opened from a button inside a picker.
+The ancestry questions that follow are never returned to. **Back** works the same way among the prompts for items you
+add to a sheet or template from a library.
 
 ## Best practices for templates
 

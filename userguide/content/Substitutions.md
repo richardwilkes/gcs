@@ -21,8 +21,13 @@ GCS opens the substitutions prompt when:
 ## Providing values
 
 The prompt shows one row per placeholder, with the placeholder's name on the left and a field for its value on the
-right. If several items need values, for example when you apply a template, they all appear in the same prompt. Hover
-over a name to see its description, if the placeholder has one.
+right. If several items need values, for example when you apply a template, those of each list, such as the traits or
+the equipment, appear in the same prompt. Hover over a name to see its description, if the placeholder has one.
+
+When you add items or apply a template and the prompt follows another prompt of the same step, such as one for
+modifiers, it offers **Back**, which returns to that prompt as you left it. What you entered here is kept in case this
+prompt comes up again, for the fields it still has. See [Going back](Character%20Templates#going-back). The prompt
+opened with **Set Substitutions** has no **Back**.
 
 The field depends on how the placeholder is defined (see **Nameables** below):
 

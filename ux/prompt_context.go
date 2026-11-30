@@ -53,6 +53,9 @@ type promptOperation struct {
 	description string
 	// step identifies the prompt within the operation, and ends the prompt's title.
 	step promptstep.Step
+	// run is the run of prompts the prompt is part of, which a prompt that offers Back goes back through (see
+	// promptRun). It is nil for a prompt that isn't part of one.
+	run *promptRun
 }
 
 // at returns the operation with its step set to the given one.

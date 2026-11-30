@@ -60,6 +60,9 @@ To create a new custom modifier:
 > keeps everything else as you set it, and closes the prompt. **Auto Pick All** does the same, and also for every later
 > prompt in the same step that has a required choice, such as when you add several traits at once or apply a
 > [template](Character%20Templates). Prompts with nothing required still appear.
+>
+> A prompt that follows another prompt of the same step offers **Back**, which returns to that prompt as you left it,
+> keeping what you set here in case this prompt comes up again. See [Going back](Character%20Templates#going-back).
 
 ## Modifier groups and choices
 

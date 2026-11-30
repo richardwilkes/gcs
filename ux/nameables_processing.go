@@ -18,6 +18,7 @@ import (
 	"github.com/richardwilkes/gcs/v5/model/gurps"
 	"github.com/richardwilkes/gcs/v5/model/gurps/enums/promptstep"
 	"github.com/richardwilkes/gcs/v5/model/nameable"
+	"github.com/richardwilkes/toolbox/v2/errs"
 	"github.com/richardwilkes/toolbox/v2/geom"
 	"github.com/richardwilkes/toolbox/v2/i18n"
 	"github.com/richardwilkes/toolbox/v2/xreflect"
@@ -29,12 +30,43 @@ import (
 // The nameables prompt is held in a variable so that tests can substitute a non-interactive implementation.
 var promptForNameables = showNameablesDialog
 
-// processNameables processes the rows and their children for any nameables. The operation describes what the prompt is
-// part of and may be empty (see newOperationLabel). Returns false if the user canceled the prompt, in which case the
-// caller is expected to abandon the whole operation the prompt was part of.
-func processNameables[T gurps.Node[T]](op promptOperation, rows []T) bool {
-	return processNameableGroups(op, []NameableGroup[T]{{Rows: rows}})
+// processNameables processes the rows and their children for any nameables, as processNameableGroups does, as a prompt
+// of the operation's run (see promptRun). Back taking back its answer puts back the replacements the rows held before.
+// What was entered in it when Back left it or took it back is entered again when it is next put up, in the fields it
+// still has of the same rows. The operation describes what the prompt is part of and may be empty (see
+// newOperationLabel). Returns false if the user closed the prompt with Back, or canceled it, in which case the caller
+// is expected to abandon the whole operation the prompt was part of.
+func processNameables[T gurps.Node[T]](op promptOperation, rows []T, answers *nameableAnswers[T]) bool {
+	prompt := newNameablesPrompt([]NameableGroup[T]{{Rows: rows}})
+	if len(prompt.data) == 0 {
+		return true
+	}
+	prompt.fill(answers.draft)
+	answers.draft = nil
+	if !promptForNameables(op, prompt.sections) {
+		if op.run.wentBack() {
+			answers.draft = prompt.entries()
+		}
+		return false
+	}
+	restore := prompt.replacementsRestorer()
+	prompt.apply()
+	op.run.answered(func() {
+		answers.draft = prompt.entries()
+		restore()
+	})
+	return true
 }
+
+// nameableAnswers holds what was entered in the substitutions prompt of a run for the rows of one list when Back left
+// it or took it back (see processNameables). The zero value is ready to use.
+type nameableAnswers[T comparable] struct {
+	draft nameableEntries[T]
+}
+
+// nameableEntries holds what was entered in a nameables prompt in the fields of each row. A field showing «not set» is
+// held as missing if «not set» was chosen in it, and otherwise as the nameable.Unset it started with.
+type nameableEntries[T comparable] map[T]map[string]savedEntry[string]
 
 // NameableGroup is a set of rows whose entries in the nameables prompt share a label. An entry is normally titled with
 // the row's own name; a non-empty label makes the title "label: name", which is what tells apart otherwise identical
@@ -62,8 +94,32 @@ type sharedNameableKey struct {
 // The operation describes what the prompt is part of and may be empty (see newOperationLabel). Returns false if the
 // user canceled the prompt, in which case the caller is expected to abandon the whole operation the prompt was part of.
 func processNameableGroups[T gurps.Node[T]](op promptOperation, groups []NameableGroup[T]) bool {
+	prompt := newNameablesPrompt(groups)
+	if len(prompt.data) == 0 {
+		return true
+	}
+	if !promptForNameables(op, prompt.sections) {
+		return false
+	}
+	prompt.apply()
+	return true
+}
+
+// nameablesPrompt is what the nameables prompt asks about the rows of some groups.
+type nameablesPrompt[T gurps.Node[T]] struct {
+	// data holds the rows asked about, and sections the section of the prompt for each, in the same order.
+	data     []T
+	sections []nameablesSection
+	// fields holds the keys each section asks about.
+	fields [][]string
+	shared []sharedNameableKey
+}
+
+// newNameablesPrompt returns what the nameables prompt asks about the rows of each group and their children.
+func newNameablesPrompt[T gurps.Node[T]](groups []NameableGroup[T]) *nameablesPrompt[T] {
 	var data []T
 	var sections []nameablesSection
+	var fields [][]string
 	var shared []sharedNameableKey
 	for _, group := range groups {
 		// For a group with shared replacements, the entry each key was first asked about under.
@@ -119,27 +175,74 @@ func processNameableGroups[T gurps.Node[T]](op promptOperation, groups []Nameabl
 					Definitions: nameableDefinitions(row),
 					VisibleKeys: keys, // nil means "show all keys"
 				})
+				if keys == nil {
+					keys = slices.Collect(maps.Keys(m))
+				}
+				fields = append(fields, keys)
 				return false
 			}, false, false, row)
 		}
 	}
-	if len(data) > 0 {
-		if !promptForNameables(op, sections) {
-			return false
-		}
-		for _, one := range shared {
-			if v, ok := sections[one.from].Nameables[one.key]; ok {
-				sections[one.entry].Nameables[one.key] = v
-			} else {
-				// Cleared under the entry it was asked about, so cleared here too.
-				delete(sections[one.entry].Nameables, one.key)
-			}
-		}
-		for i, row := range data {
-			row.ApplyNameableKeys(sections[i].Nameables)
+	return &nameablesPrompt[T]{data: data, sections: sections, fields: fields, shared: shared}
+}
+
+// apply applies the answers in the sections to the rows.
+func (p *nameablesPrompt[T]) apply() {
+	for _, one := range p.shared {
+		if v, ok := p.sections[one.from].Nameables[one.key]; ok {
+			p.sections[one.entry].Nameables[one.key] = v
+		} else {
+			// Cleared under the entry it was asked about, so cleared here too.
+			delete(p.sections[one.entry].Nameables, one.key)
 		}
 	}
-	return true
+	for i, row := range p.data {
+		row.ApplyNameableKeys(p.sections[i].Nameables)
+	}
+}
+
+// replacementsRestorer returns what puts back the replacements the rows hold now.
+func (p *nameablesPrompt[T]) replacementsRestorer() (restore func()) {
+	saved := make([]map[string]string, len(p.data))
+	for i, row := range p.data {
+		if accessor, ok := any(row).(nameable.Accesser); ok {
+			saved[i] = maps.Clone(accessor.NameableReplacements())
+		}
+	}
+	return func() {
+		for i, row := range p.data {
+			if setter, ok := any(row).(nameable.Setter); ok {
+				setter.SetNameableReplacements(saved[i])
+			}
+		}
+	}
+}
+
+// entries returns what is entered in the fields of each row.
+func (p *nameablesPrompt[T]) entries() nameableEntries[T] {
+	entries := make(nameableEntries[T], len(p.data))
+	for i, row := range p.data {
+		fields := make(map[string]savedEntry[string], len(p.fields[i]))
+		for _, k := range p.fields[i] {
+			fields[k] = saveEntry(p.sections[i].Nameables, k)
+		}
+		entries[row] = fields
+	}
+	return entries
+}
+
+// fill puts the entries in those of the fields the prompt asks about that are of the same rows. A field left «not set»
+// is put back as nameable.Unset rather than as a missing key, which would drop the field from a section that shows
+// every key it holds.
+func (p *nameablesPrompt[T]) fill(entries nameableEntries[T]) {
+	for i, row := range p.data {
+		m := p.sections[i].Nameables
+		for _, k := range p.fields[i] {
+			if entry, ok := entries[row][k]; ok {
+				entry.putBack(func(v string) { m[k] = v }, func() { m[k] = nameable.Unset })
+			}
+		}
+	}
 }
 
 // missingNameableKeys returns the keys of nameables that have no explicit replacement recorded on row.
@@ -313,8 +416,9 @@ func grantedNameableDefinitions(features gurps.Features) map[string]nameable.Det
 	return defs
 }
 
-// showNameablesDialog shows a dialog for editing the nameables of each section. The operation describes what the
-// dialog is part of and may be empty (see newOperationLabel).
+// showNameablesDialog shows a dialog for editing the nameables of each section, reporting whether it was accepted. The
+// operation describes what the dialog is part of and may be empty (see newOperationLabel). As part of a run with a
+// prompt answered before it, it offers Back, which tells the run (see promptRun.goBack).
 func showNameablesDialog(op promptOperation, sections []nameablesSection) bool {
 	list := unison.NewPanel()
 	list.SetBorder(unison.NewEmptyBorder(geom.NewUniformInsets(unison.StdHSpacing)))
@@ -400,7 +504,29 @@ func showNameablesDialog(op promptOperation, sections []nameablesSection) bool {
 			list.AddChild(createNameableField(k, &detail, section.Nameables))
 		}
 	}
-	return showListQuestionDialog(op.at(promptstep.Substitutions), i18n.Text("Provide substitutions:"), list)
+	op = op.at(promptstep.Substitutions)
+	panel, _ := newListQuestionPanel(op, i18n.Text("Provide substitutions:"), list)
+	buttons := []*unison.DialogButtonInfo{unison.NewCancelButtonInfo(), unison.NewOKButtonInfo()}
+	back := op.run.canGoBack()
+	if back {
+		buttons = slices.Insert(buttons, 0, &unison.DialogButtonInfo{Title: i18n.Text("Back"), ResponseCode: backResponse})
+	}
+	dialog, err := newPromptDialog(op, nil, nil, panel, buttons...)
+	if err != nil {
+		errs.Log(err)
+		return false
+	}
+	if back {
+		dialog.Button(backResponse).Tooltip = newWrappedTooltip(i18n.Text("Return to the previous prompt to change it, keeping what is entered here in case these substitutions come up again"))
+	}
+	switch dialog.RunModal() {
+	case unison.ModalResponseOK:
+		return true
+	case backResponse:
+		op.run.goBack()
+	default:
+	}
+	return false
 }
 
 // createNameableField builds the widget used to edit the replacement value for code, given its definition. A FreeForm

@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/richardwilkes/gcs/v5/model/criteria"
+	"github.com/richardwilkes/gcs/v5/model/fxp"
 	"github.com/richardwilkes/gcs/v5/model/gurps"
 	traitcontainer "github.com/richardwilkes/gcs/v5/model/gurps/enums/container"
 	"github.com/richardwilkes/gcs/v5/model/gurps/enums/picker"
@@ -44,8 +45,10 @@ type pickerMeasureKey[T comparable] struct {
 	kind picker.Type
 }
 
-// pickerSession holds what has been answered for one part's template choices. Nothing dissolves until every dialog
-// is done with.
+// pickerSession holds what has been answered for one part's template choices. Nothing dissolves until every choice
+// dialog of the transfer is answered, and Back to one of them from a later prompt puts the choices back (see
+// processPickers). What a dialog left when closed with Back, or when Back took back its answer, is held apart as a
+// draft (see drafts), so that it counts for nothing until that dialog is put up again.
 type pickerSession[T gurps.Node[T]] struct {
 	op             promptOperation
 	prompted       bool
@@ -72,7 +75,42 @@ type pickerSession[T gurps.Node[T]] struct {
 	// randomFailed holds why no random picks were found for a choice container (see pickRandomly), until its dialog
 	// closes or something in it changes.
 	randomFailed map[T]string
+	// settled holds the choice containers answered by their own dialog or at random in its place as the rows were asked
+	// about (see askRows), until Back takes that back.
+	settled map[T]bool
+	// reopen holds the choice container Back returns to, whose dialog is put up again even when the picks still to come
+	// are to be made at random.
+	reopen map[T]bool
+	// drafts holds, for each choice container whose dialog was closed with Back or had its answer taken back, what that
+	// dialog left at or below it, until the dialog is next put up as one of the run's (see answer).
+	drafts map[T]pickerDraft[T]
 }
+
+// pickerDraft is what a choice container's dialog left at or below it when Back closed it or took back its answer, with
+// what was there before that dialog was put up.
+type pickerDraft[T gurps.Node[T]] struct {
+	base, left pickerRecord[T]
+}
+
+// pickerRecord holds what a picker dialog can change at or below a row: the answers and what choices are expected to
+// come to for each row there, and their levels, points, quantities and enabled modifiers.
+type pickerRecord[T gurps.Node[T]] struct {
+	rows      []pickerRowRecord[T]
+	modifiers map[gurps.GeneralModifier]bool
+}
+
+// pickerRowRecord is what a pickerRecord holds for one row.
+type pickerRowRecord[T gurps.Node[T]] struct {
+	row                                            T
+	chosen, pickerAnswered, modsAnswered, modsKept savedEntry[bool]
+	expected                                       [len(pickerExpectedKinds)]savedEntry[gurps.NumericRange]
+	// amount is the row's level, quantity or points, whichever a picker dialog edits for its kind.
+	amount fxp.Int
+}
+
+// pickerExpectedKinds holds the kinds of measure each choice container is expected to come to (see
+// pickerSession.expected).
+var pickerExpectedKinds = [...]picker.Type{picker.Points, picker.Value, picker.Weight}
 
 // newPickerSession returns a session for the rows. prompted says whether the modifier prompt follows (see
 // gurps.PickerMeasureRange).
@@ -89,6 +127,9 @@ func newPickerSession[T gurps.Node[T]](op promptOperation, rows []T, prompted bo
 		expected:       make(map[pickerMeasureKey[T]]gurps.NumericRange),
 		random:         &randomPicks{},
 		randomFailed:   make(map[T]string),
+		settled:        make(map[T]bool),
+		reopen:         make(map[T]bool),
+		drafts:         make(map[T]pickerDraft[T]),
 	}
 	s.runPicker = s.showPicker
 	gurps.Traverse(func(row T) bool {
@@ -118,7 +159,7 @@ func newPickerSession[T gurps.Node[T]](op promptOperation, rows []T, prompted bo
 func (s *pickerSession[T]) expect(rows ...T) {
 	gurps.Traverse(func(row T) bool {
 		if gurps.IsTemplateChoiceContainer(row) {
-			for _, kind := range []picker.Type{picker.Points, picker.Value, picker.Weight} {
+			for _, kind := range pickerExpectedKinds {
 				s.expected[pickerMeasureKey[T]{row, kind}] = gurps.PickerMeasureRange(row, kind, s.prompted, s.byRules)
 			}
 		}
@@ -126,69 +167,155 @@ func (s *pickerSession[T]) expect(rows ...T) {
 	}, false, false, rows...)
 }
 
-// processRows replaces each choice container among the rows, however deep, with what was chosen from it, putting up
-// the dialog for each one not already answered, unless its picks are to be made at random and could be. Returns true
-// for abort if one was canceled or its window closed.
-func (s *pickerSession[T]) processRows(rows []T) (revised []T, abort bool) {
-	revised = make([]T, 0, len(rows))
-	for _, one := range rows {
-		result, cancel := s.processRow(one)
-		if cancel {
-			return nil, true
+// askRows puts up the dialog for each choice container among the rows, however deep, still to be answered, unless its
+// picks are to be made at random and can be, then does the same for what was picked from it. It leaves the rows as they
+// are, so that a dialog Back returns to finds its options in place, until processRows replaces the choices once every
+// part is answered. Returns false if a dialog was canceled or closed with Back (see promptRun).
+func (s *pickerSession[T]) askRows(rows []T) bool {
+	for _, row := range rows {
+		if !s.askRow(row) {
+			return false
 		}
-		revised = append(revised, result...)
 	}
-	return revised, false
+	return true
 }
 
-func (s *pickerSession[T]) processRow(row T) (revised []T, abort bool) {
+func (s *pickerSession[T]) askRow(row T) bool {
 	if !row.Container() {
-		return []T{row}, false
+		return true
 	}
 	if !gurps.IsTemplateChoiceContainer(row) {
-		children, cancel := s.processRows(row.NodeChildren())
-		if cancel {
-			return nil, true
+		return s.askRows(row.NodeChildren())
+	}
+	if !s.pickerAnswered[row] && !s.settled[row] && !s.answer(row) {
+		return false
+	}
+	return s.askPicked(row)
+}
+
+// askPicked asks about what was picked from the container as askRows does, looking within its organizing groups.
+func (s *pickerSession[T]) askPicked(container T) bool {
+	for _, child := range container.NodeChildren() {
+		answered := true
+		switch {
+		case gurps.IsOrganizingGroup(child):
+			answered = s.askPicked(child)
+		case s.chosen[child]:
+			answered = s.askRow(child)
 		}
+		if !answered {
+			return false
+		}
+	}
+	return true
+}
+
+// answer makes the choice container's picks at random, when those still to come are to be and can be, or else puts up
+// its dialog, recording either with the run for Back to take back. Closing the dialog with Back, or taking back its
+// answer, puts everything at or below the container back as it was before the dialog was put up and keeps what the
+// dialog left as its draft, which is put back when the dialog is next put up (see restoreDraft), but not for picks made
+// at random in its place. Taking back its answer also makes it the one put up next, and has the picks still to come
+// made at random only if they were before it was put up. Taking back random picks puts back what they replaced. Returns
+// false if the dialog was canceled or closed with Back.
+func (s *pickerSession[T]) answer(row T) bool {
+	if s.random.remaining() && !s.reopen[row] {
+		restore := s.keep(row)
+		if s.pickRandomly(row) {
+			s.settled[row] = true
+			s.op.run.undoWithLast(func() {
+				restore()
+				delete(s.settled, row)
+			})
+			return true
+		}
+	}
+	delete(s.reopen, row)
+	before := s.record(row)
+	s.restoreDraft(row, before)
+	rest := s.random.rest
+	switch s.runPicker(row, 0) {
+	case unison.ModalResponseCancel, unison.ModalResponseDiscard:
+		return false
+	case backResponse:
+		s.keepDraft(row, before)
+		s.op.run.goBack()
+		return false
+	default:
+	}
+	s.settled[row] = true
+	s.op.run.answered(func() {
+		s.keepDraft(row, before)
+		delete(s.settled, row)
+		s.reopen[row] = true
+		s.random.rest = rest
+	})
+	return true
+}
+
+// keepDraft keeps what the choice container's dialog left at or below it as its draft, then puts back what was there
+// before the dialog was put up.
+func (s *pickerSession[T]) keepDraft(row T, before pickerRecord[T]) {
+	s.drafts[row] = pickerDraft[T]{base: before, left: s.record(row)}
+	s.putBack(before)
+}
+
+// restoreDraft puts back the choice container's draft as its dialog is put up, provided everything at or below it is
+// still, as now records, what was there before the dialog that left the draft, so that nothing done since is
+// overwritten. The draft is dropped either way.
+func (s *pickerSession[T]) restoreDraft(row T, now pickerRecord[T]) {
+	draft, ok := s.drafts[row]
+	if !ok {
+		return
+	}
+	delete(s.drafts, row)
+	if draft.base.same(now) {
+		s.putBack(draft.left)
+	}
+}
+
+// processRows replaces each choice container among the rows, however deep, with what was picked from it, once askRows
+// has had every one answered.
+func (s *pickerSession[T]) processRows(rows []T) []T {
+	revised := make([]T, 0, len(rows))
+	for _, one := range rows {
+		revised = append(revised, s.processRow(one)...)
+	}
+	return revised
+}
+
+func (s *pickerSession[T]) processRow(row T) []T {
+	if !row.Container() {
+		return []T{row}
+	}
+	if !gurps.IsTemplateChoiceContainer(row) {
+		children := s.processRows(row.NodeChildren())
 		row.SetChildren(children)
 		SetParents(children, row)
-		return []T{row}, false
+		return []T{row}
 	}
-	if !s.pickerAnswered[row] && (!s.random.remaining() || !s.pickRandomly(row)) {
-		if response := s.runPicker(row, 0); response == unison.ModalResponseCancel ||
-			response == unison.ModalResponseDiscard {
-			return nil, true
-		}
-	}
-	if revised, abort = s.pickedFrom(row); abort {
-		return nil, true
-	}
+	revised := s.pickedFrom(row)
 	SetParents(revised, row.Parent())
-	return revised, false
+	return revised
 }
 
 // pickedFrom returns what was picked from the container, processed, keeping each organizing group with only the picks
-// in it and dropping one with none. Returns true for abort if a dialog was canceled.
-func (s *pickerSession[T]) pickedFrom(container T) (revised []T, abort bool) {
+// in it and dropping one with none.
+func (s *pickerSession[T]) pickedFrom(container T) []T {
+	var revised []T
 	for _, child := range container.NodeChildren() {
-		var result []T
 		switch {
 		case gurps.IsOrganizingGroup(child):
-			if result, abort = s.pickedFrom(child); len(result) != 0 {
+			if result := s.pickedFrom(child); len(result) != 0 {
 				child.SetChildren(result)
 				SetParents(result, child)
 				s.groups = append(s.groups, child)
-				result = []T{child}
+				revised = append(revised, child)
 			}
 		case s.chosen[child]:
-			result, abort = s.processRow(child)
+			revised = append(revised, s.processRow(child)...)
 		}
-		if abort {
-			return nil, true
-		}
-		revised = append(revised, result...)
 	}
-	return revised, false
+	return revised
 }
 
 // taken reports whether the modifier choices asked about on the row count as made: for the rows inside it when
@@ -378,6 +505,91 @@ func snapshotEnabled[M gurps.Node[M]](undo []func(), modifiers []M) []func() {
 		return false
 	}, false, false, modifiers...)
 	return undo
+}
+
+// record returns what a picker dialog can change at or below the row, as it is now, for putBack.
+func (s *pickerSession[T]) record(row T) pickerRecord[T] {
+	r := pickerRecord[T]{modifiers: make(map[gurps.GeneralModifier]bool)}
+	gurps.Traverse(func(one T) bool {
+		entry := pickerRowRecord[T]{
+			row:            one,
+			chosen:         saveEntry(s.chosen, one),
+			pickerAnswered: saveEntry(s.pickerAnswered, one),
+			modsAnswered:   saveEntry(s.modsAnswered, one),
+			modsKept:       saveEntry(s.modsKept, one),
+		}
+		for i, kind := range pickerExpectedKinds {
+			entry.expected[i] = saveEntry(s.expected, pickerMeasureKey[T]{one, kind})
+		}
+		switch item := any(one).(type) {
+		case *gurps.Trait:
+			entry.amount = item.Levels
+			addModifierStates(r.modifiers, item.Modifiers)
+		case *gurps.Equipment:
+			entry.amount = item.Quantity
+			addModifierStates(r.modifiers, item.Modifiers)
+		case gurps.RawPointsAdjuster:
+			entry.amount = item.RawPoints()
+		}
+		r.rows = append(r.rows, entry)
+		return false
+	}, false, false, row)
+	return r
+}
+
+// putBack sets everything the record covers as it was recorded, leaving the rest of the session alone.
+func (s *pickerSession[T]) putBack(r pickerRecord[T]) {
+	for _, entry := range r.rows {
+		one := entry.row
+		entry.chosen.putBack(func(v bool) { s.chosen[one] = v }, func() { delete(s.chosen, one) })
+		entry.pickerAnswered.putBack(func(v bool) { s.pickerAnswered[one] = v },
+			func() { delete(s.pickerAnswered, one) })
+		entry.modsAnswered.putBack(func(v bool) { s.modsAnswered[one] = v }, func() { delete(s.modsAnswered, one) })
+		entry.modsKept.putBack(func(v bool) { s.modsKept[one] = v }, func() { delete(s.modsKept, one) })
+		for i, kind := range pickerExpectedKinds {
+			key := pickerMeasureKey[T]{one, kind}
+			entry.expected[i].putBack(func(v gurps.NumericRange) { s.expected[key] = v },
+				func() { delete(s.expected, key) })
+		}
+		switch item := any(one).(type) {
+		case *gurps.Trait:
+			item.Levels = entry.amount
+		case *gurps.Equipment:
+			item.Quantity = entry.amount
+		case gurps.RawPointsAdjuster:
+			// Only when changed, as setting them works out the row's level again.
+			if item.RawPoints() != entry.amount {
+				item.SetRawPoints(entry.amount)
+			}
+		}
+	}
+	setModifierStates(r.modifiers)
+}
+
+// same returns true if the records hold the same.
+func (r pickerRecord[T]) same(other pickerRecord[T]) bool {
+	return slices.EqualFunc(r.rows, other.rows, pickerRowRecord[T].same) && maps.Equal(r.modifiers, other.modifiers)
+}
+
+func (e pickerRowRecord[T]) same(other pickerRowRecord[T]) bool {
+	// The answers are compared by value, since an entry of false, which unchecking a box leaves, reads as no entry.
+	if e.row != other.row || e.chosen.value != other.chosen.value ||
+		e.pickerAnswered.value != other.pickerAnswered.value || e.modsAnswered.value != other.modsAnswered.value ||
+		e.modsKept.value != other.modsKept.value || e.amount != other.amount {
+		return false
+	}
+	for i, one := range e.expected {
+		if one.ok != other.expected[i].ok || !sameNumericRange(one.value, other.expected[i].value) {
+			return false
+		}
+	}
+	return true
+}
+
+// sameNumericRange returns true if the ranges have the same bounds.
+func sameNumericRange(a, b gurps.NumericRange) bool {
+	same := func(x, y *fxp.Int) bool { return x == y || (x != nil && y != nil && *x == *y) }
+	return same(a.Min, b.Min) && same(a.Max, b.Max)
 }
 
 func (s *pickerSession[T]) hasPicks(container T) bool {

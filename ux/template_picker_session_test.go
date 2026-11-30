@@ -82,6 +82,55 @@ func choose(s *pickerSession[*gurps.Trait], n map[string]*gurps.Trait, names ...
 	}
 }
 
+// resolveRows asks about the choices among the rows as a run of their own, as processPickers does for a part, then
+// returns the rows with each choice replaced by what was picked from it, or true for abort if a dialog was canceled.
+func resolveRows[T gurps.Node[T]](s *pickerSession[T], rows []T) (revised []T, abort bool) {
+	s.op.run = &promptRun{}
+	if !s.op.run.ask(func() bool { return s.askRows(rows) }) {
+		return nil, true
+	}
+	return s.processRows(rows), false
+}
+
+// pickerTurn is a dialog a test expects to come up next, named for its choice and how many dialogs it is stacked on, as
+// in "root 0", with what is done in it and the response it is closed with.
+type pickerTurn struct {
+	dialog   string
+	answer   func()
+	response int
+}
+
+// pickerScript stands in for the dialogs of one or more sessions, and for the other prompts of their run, answering
+// each with the next of its turns.
+type pickerScript struct {
+	c     check.Checker
+	turns []pickerTurn
+}
+
+// take does the next turn, if it is for the dialog, and returns the response it closes with. One that comes up out of
+// turn fails the test and is canceled.
+func (p *pickerScript) take(dialog string) int {
+	if len(p.turns) == 0 {
+		p.c.True(false, "%s comes up after every dialog expected", dialog)
+		return unison.ModalResponseCancel
+	}
+	turn := p.turns[0]
+	p.turns = p.turns[1:]
+	if turn.dialog != dialog {
+		p.c.Equal(turn.dialog, dialog, "the dialogs come up in turn")
+		return unison.ModalResponseCancel
+	}
+	if turn.answer != nil {
+		turn.answer()
+	}
+	return turn.response
+}
+
+// followScript has the script stand in for the session's dialogs.
+func followScript[T gurps.Node[T]](p *pickerScript, s *pickerSession[T]) {
+	s.runPicker = func(row T, depth int) int { return p.take(fmt.Sprintf("%s %d", row.String(), depth)) }
+}
+
 // TestPickerSessionExpectsByTheRules verifies that a choice is expected to cost what its rules say, whatever is
 // picked below it, and that what is picked rolls up to the top.
 func TestPickerSessionExpectsByTheRules(t *testing.T) {
@@ -166,7 +215,7 @@ func TestPickerSessionProcessesRows(t *testing.T) {
 	}
 	s.pickerAnswered[n["fit"]] = true
 	choose(s, n, "fit2")
-	rows, abort := s.processRows([]*gurps.Trait{n["root"]})
+	rows, abort := resolveRows(s, []*gurps.Trait{n["root"]})
 	c.False(abort)
 	c.Equal([]string{"root", "order"}, asked)
 	names := make([]string, 0, len(rows))
@@ -178,12 +227,12 @@ func TestPickerSessionProcessesRows(t *testing.T) {
 
 	s, n = newKnightSession()
 	s.runPicker = func(*gurps.Trait, int) int { return unison.ModalResponseCancel }
-	_, abort = s.processRows([]*gurps.Trait{n["root"]})
+	_, abort = resolveRows(s, []*gurps.Trait{n["root"]})
 	c.True(abort)
 
 	s, n = newKnightSession()
 	s.runPicker = func(*gurps.Trait, int) int { return unison.ModalResponseDiscard }
-	_, abort = s.processRows([]*gurps.Trait{n["root"]})
+	_, abort = resolveRows(s, []*gurps.Trait{n["root"]})
 	c.True(abort, "closing the dialog's window cancels too")
 
 	// Once the remaining picks are to be made at random, only a choice that can't be met that way is asked.
@@ -194,7 +243,7 @@ func TestPickerSessionProcessesRows(t *testing.T) {
 		asked = append(asked, row.Name)
 		return unison.ModalResponseCancel
 	}
-	rows, abort = s.processRows([]*gurps.Trait{n["root"]})
+	rows, abort = resolveRows(s, []*gurps.Trait{n["root"]})
 	c.False(abort)
 	c.Equal(0, len(asked))
 	c.NotEqual(0, len(rows))
@@ -206,7 +255,7 @@ func TestPickerSessionProcessesRows(t *testing.T) {
 		return unison.ModalResponseCancel
 	}
 	n["root"].TemplatePicker.Qualifier.Qualifier = fxp.FromInteger(1000)
-	_, abort = s.processRows([]*gurps.Trait{n["root"]})
+	_, abort = resolveRows(s, []*gurps.Trait{n["root"]})
 	c.True(abort)
 	c.Equal([]string{"root"}, asked)
 	c.True(strings.HasPrefix(s.hint(n["root"]).text, "No random picks meet this rule."))
@@ -219,7 +268,7 @@ func TestPickerSessionProcessesRows(t *testing.T) {
 		}
 		return unison.ModalResponseCancel
 	}
-	_, abort = s.processRows([]*gurps.Trait{n["root"]})
+	_, abort = resolveRows(s, []*gurps.Trait{n["root"]})
 	c.True(abort, "canceling a choice picked from another cancels")
 
 	_, n = newKnightSession()
@@ -228,8 +277,343 @@ func TestPickerSessionProcessesRows(t *testing.T) {
 	SetParents(pack.Children, pack)
 	s = newPickerSession(promptOperation{}, []*gurps.Trait{pack}, true)
 	s.runPicker = func(*gurps.Trait, int) int { return unison.ModalResponseCancel }
-	_, abort = s.processRows([]*gurps.Trait{pack})
+	_, abort = resolveRows(s, []*gurps.Trait{pack})
 	c.True(abort, "canceling a choice inside a plain container cancels")
+}
+
+// TestPickerSessionBackReturnsToTheDialogBefore verifies that Back puts the dialog before back up as it was left, with
+// its checks, a level edited in it, and the choice and modifiers answered from it, showing what it did then whatever
+// was set in the choice below it that Back was pressed in, and that what was checked there is still checked when that
+// dialog comes up again.
+func TestPickerSessionBackReturnsToTheDialogBefore(t *testing.T) {
+	c := check.New(t)
+	uxtest.SwapForTest(t, &promptForTraitModifiers, func(_ *modifierPromptInfo, mods []*gurps.TraitModifier) (changed, canceled bool) {
+		mods[0].Children[0].SetDisabled(false)
+		return false, false
+	})
+	s, n := newKnightSession()
+	ea, resPart, tower := n["ea"], n["resPart"], n["tower"]
+	ea.CanLevel = true
+	tower.CanLevel, tower.PointsPerLevel = true, fxp.Ten
+	// shown is what root's dialog shows of itself and of order, a choice picked from it.
+	shown := func() string {
+		return fmt.Sprintf("%s%s; %s; %s", s.detail(n["order"]).text, s.cost(n["order"], picker.Points).text,
+			s.pillText(n["root"]), s.hint(n["root"]).text)
+	}
+	var left string
+	script := &pickerScript{c: c}
+	followScript(script, s)
+	script.turns = []pickerTurn{
+		{"root 0", func() {
+			choose(s, n, "ea", "fit", "order", "resPart")
+			ea.Levels = fxp.Two
+			s.choosePicks(n["fit"], 0)
+			s.chooseModifiers(resPart)
+			left = shown()
+		}, unison.ModalResponseUserBase},
+		{"fit 1", func() { choose(s, n, "fit1") }, unison.ModalResponseOK},
+		{"order 0", func() {
+			choose(s, n, "lion")
+			tower.Levels = fxp.Two
+		}, backResponse},
+		{"root 0", func() {
+			for _, name := range []string{"ea", "fit", "fit1", "order", "resPart"} {
+				c.True(s.chosen[n[name]], "%s is still checked", name)
+			}
+			c.Equal(fxp.Two, ea.Levels, "the level edited is kept")
+			c.True(s.pickerAnswered[n["fit"]], "the choice answered from it is still answered")
+			c.True(s.modsAnswered[resPart], "the modifiers chosen from it are still answered")
+			c.True(resPart.Modifiers[1].Children[0].Enabled(), "and still picked")
+			c.Equal(left, shown(), "it shows what it did when left")
+		}, unison.ModalResponseUserBase},
+		{"order 0", func() {
+			c.True(s.chosen[n["lion"]], "what was checked before Back is still checked")
+		}, unison.ModalResponseOK},
+		{"lion 0", func() { choose(s, n, "honors", "fear2") }, unison.ModalResponseUserBase},
+		{"honors 0", func() { choose(s, n, "cr") }, unison.ModalResponseOK},
+	}
+	rows, abort := resolveRows(s, []*gurps.Trait{n["root"]})
+	c.False(abort)
+	c.Equal(0, len(script.turns), "every dialog expected came up")
+	c.Equal("ea fit1 cr fear2 resPart", rowTree(rows))
+}
+
+// TestPickerSessionBackFollowsChangedAnswers verifies that once Back has led to an earlier answer being changed, the
+// dialogs that follow, and the picks made at random in their place, are those of the answers as they now stand, with
+// nothing set in a dialog left with Back counting until that dialog comes up again, nor then if its choice was changed
+// since, and that the rows come to what going straight through with the final answers does, organizing groups
+// included.
+func TestPickerSessionBackFollowsChangedAnswers(t *testing.T) {
+	c := check.New(t)
+	type session = pickerSession[*gurps.Trait]
+	type turns = func(s *session, n map[string]*gurps.Trait) []pickerTurn
+	set := func(s *session, n map[string]*gurps.Trait, names map[string]bool) func() {
+		return func() {
+			for name, on := range names {
+				s.chosen[n[name]] = on
+			}
+		}
+	}
+	// autoPickAll makes the checks, then has root's picks still open and every pick still to come made at random, as
+	// Auto Pick All in root's dialog does.
+	autoPickAll := func(s *session, n map[string]*gurps.Trait, names map[string]bool) func() {
+		return func() {
+			set(s, n, names)()
+			s.random.rest = true
+			c.True(s.pickRandomly(n["root"]))
+		}
+	}
+	// levelUp sets the trait's level, as its pencil in a picker does.
+	levelUp := func(trait *gurps.Trait) {
+		trait.CanLevel = true
+		trait.Levels = fxp.Two
+	}
+	ok, back, override := unison.ModalResponseOK, backResponse, unison.ModalResponseUserBase
+	for _, tc := range []struct {
+		name     string
+		backed   turns
+		straight turns
+		want     string
+	}{
+		{
+			name: "what was checked in a dialog left with Back isn't checked again once its choice was changed since",
+			backed: func(s *session, n map[string]*gurps.Trait) []pickerTurn {
+				return []pickerTurn{
+					{"root 0", set(s, n, map[string]bool{"fear": true, "honors": true}), ok},
+					{"honors 0", set(s, n, map[string]bool{"hpt": true}), back},
+					{"root 0", func() { s.choosePicks(n["honors"], 0) }, ok},
+					{"honors 1", func() {
+						c.False(s.chosen[n["hpt"]], "one opened from a button starts without what was left in it")
+						levelUp(n["cr"])
+					}, override},
+					{"honors 0", set(s, n, map[string]bool{"cr": true}), ok},
+					{"extra 0", set(s, n, map[string]bool{"e1": true}), ok},
+				}
+			},
+			straight: func(s *session, n map[string]*gurps.Trait) []pickerTurn {
+				return []pickerTurn{
+					{"root 0", func() {
+						set(s, n, map[string]bool{"fear": true, "honors": true})()
+						s.choosePicks(n["honors"], 0)
+					}, ok},
+					{"honors 1", func() { levelUp(n["cr"]) }, override},
+					{"honors 0", set(s, n, map[string]bool{"cr": true}), ok},
+					{"extra 0", set(s, n, map[string]bool{"e1": true}), ok},
+				}
+			},
+			want: "martial[fear cr] e1; groups martial",
+		},
+		{
+			name: "what was checked in a dialog left with Back is checked again once its choice was opened since and left as it was",
+			backed: func(s *session, n map[string]*gurps.Trait) []pickerTurn {
+				return []pickerTurn{
+					{"root 0", set(s, n, map[string]bool{"fear": true, "honors": true}), ok},
+					{"honors 0", set(s, n, map[string]bool{"hpt": true}), back},
+					{"root 0", func() { s.choosePicks(n["honors"], 0) }, ok},
+					{"honors 1", func() {
+						set(s, n, map[string]bool{"cr": true})()
+						set(s, n, map[string]bool{"cr": false})()
+					}, override},
+					{"honors 0", func() { c.True(s.chosen[n["hpt"]], "what was left in it is checked again") }, ok},
+					{"extra 0", set(s, n, map[string]bool{"e1": true}), ok},
+				}
+			},
+			straight: func(s *session, n map[string]*gurps.Trait) []pickerTurn {
+				return []pickerTurn{
+					{"root 0", set(s, n, map[string]bool{"fear": true, "honors": true}), ok},
+					{"honors 0", set(s, n, map[string]bool{"hpt": true}), ok},
+					{"extra 0", set(s, n, map[string]bool{"e1": true}), ok},
+				}
+			},
+			want: "martial[fear hpt] e1; groups martial",
+		},
+		{
+			name: "picks made at random in place of a dialog left with Back don't build on what was checked in it",
+			backed: func(s *session, n map[string]*gurps.Trait) []pickerTurn {
+				return []pickerTurn{
+					{"root 0", set(s, n, map[string]bool{"fear": true, "status": true}), ok},
+					{"extra 0", set(s, n, map[string]bool{"e2": true}), back},
+					{"root 0", autoPickAll(s, n, nil), ok},
+				}
+			},
+			straight: func(s *session, n map[string]*gurps.Trait) []pickerTurn {
+				return []pickerTurn{
+					{"root 0", autoPickAll(s, n, map[string]bool{"fear": true, "status": true}), ok},
+				}
+			},
+			want: "martial[fear] social[inner[status]] e1; groups martial inner social",
+		},
+		{
+			name: "picks made at random in place of a dialog left with Back don't build on its answer taken back",
+			backed: func(s *session, n map[string]*gurps.Trait) []pickerTurn {
+				return []pickerTurn{
+					{"root 0", set(s, n, map[string]bool{"fear": true, "honors": true}), ok},
+					{"honors 0", set(s, n, map[string]bool{"hpt": true}), ok},
+					{"extra 0", nil, back},
+					{"honors 0", nil, back},
+					{"root 0", autoPickAll(s, n, nil), ok},
+				}
+			},
+			straight: func(s *session, n map[string]*gurps.Trait) []pickerTurn {
+				return []pickerTurn{
+					{"root 0", autoPickAll(s, n, map[string]bool{"fear": true, "honors": true}), ok},
+				}
+			},
+			want: "martial[fear cr] e1; groups martial",
+		},
+		{
+			name: "a nested choice no longer picked isn't asked about",
+			backed: func(s *session, n map[string]*gurps.Trait) []pickerTurn {
+				return []pickerTurn{
+					{"root 0", set(s, n, map[string]bool{"fear": true, "honors": true}), ok},
+					{"honors 0", set(s, n, map[string]bool{"cr": true}), ok},
+					{"extra 0", set(s, n, map[string]bool{"e1": true}), back},
+					{"honors 0", nil, back},
+					{"root 0", set(s, n, map[string]bool{"honors": false, "status": true}), ok},
+					{"extra 0", nil, ok},
+				}
+			},
+			straight: func(s *session, n map[string]*gurps.Trait) []pickerTurn {
+				return []pickerTurn{
+					{"root 0", set(s, n, map[string]bool{"fear": true, "status": true}), ok},
+					{"extra 0", set(s, n, map[string]bool{"e1": true}), ok},
+				}
+			},
+			want: "martial[fear] social[inner[status]] e1; groups martial inner social",
+		},
+		{
+			name: "a nested choice newly picked is asked about",
+			backed: func(s *session, n map[string]*gurps.Trait) []pickerTurn {
+				return []pickerTurn{
+					{"root 0", set(s, n, map[string]bool{"fear": true, "status": true}), ok},
+					{"extra 0", set(s, n, map[string]bool{"e1": true}), back},
+					{"root 0", set(s, n, map[string]bool{"status": false, "honors": true}), ok},
+					{"honors 0", set(s, n, map[string]bool{"hpt": true}), ok},
+					{"extra 0", nil, ok},
+				}
+			},
+			straight: func(s *session, n map[string]*gurps.Trait) []pickerTurn {
+				return []pickerTurn{
+					{"root 0", set(s, n, map[string]bool{"fear": true, "honors": true}), ok},
+					{"honors 0", set(s, n, map[string]bool{"hpt": true}), ok},
+					{"extra 0", set(s, n, map[string]bool{"e1": true}), ok},
+				}
+			},
+			want: "martial[fear hpt] e1; groups martial",
+		},
+	} {
+		for _, run := range []struct {
+			name  string
+			turns turns
+		}{{"with Back", tc.backed}, {"straight through", tc.straight}} {
+			_, n := newOrganizedSession()
+			extra := newChoiceTrait("extra", "e1", "e2")
+			n["e1"], n["e2"] = extra.Children[0], extra.Children[1]
+			rows := []*gurps.Trait{n["root"], extra}
+			s := newPickerSession(promptOperation{}, rows, true)
+			s.random.rnd = firstPick{}
+			script := &pickerScript{c: c}
+			followScript(script, s)
+			script.turns = run.turns(s, n)
+			rows, abort := resolveRows(s, rows)
+			c.False(abort, "%s, %s", tc.name, run.name)
+			c.Equal(0, len(script.turns), "%s, %s: every dialog expected came up", tc.name, run.name)
+			groups := make([]string, len(s.groups))
+			for i, group := range s.groups {
+				groups[i] = group.Name
+			}
+			c.Equal(tc.want, rowTree(rows)+"; groups "+strings.Join(groups, " "), "%s, %s", tc.name, run.name)
+			c.True(parentsHold(rows, nil), "%s, %s: each row's parent is the row it is in", tc.name, run.name)
+		}
+	}
+}
+
+// parentsHold returns true if each of the rows, and each row below them, has as its parent the row it is in.
+func parentsHold(rows []*gurps.Trait, parent *gurps.Trait) bool {
+	for _, row := range rows {
+		if row.Parent() != parent || !parentsHold(row.Children, row) {
+			return false
+		}
+	}
+	return true
+}
+
+// TestPickerSessionBackPassesOverRandomPicks verifies that Back returns to the dialog before, not to a choice settled
+// at random since, which it puts back as it was, and that going back to the dialog closed with Auto Pick All shows the
+// picks it made and takes back the picks still to come being made at random.
+func TestPickerSessionBackPassesOverRandomPicks(t *testing.T) {
+	c := check.New(t)
+	x1, y1, y2, z1 := newRandomChoiceTrait("x1", 1), newRandomChoiceTrait("y1", 1), newRandomChoiceTrait("y2", 1),
+		newRandomChoiceTrait("z1", 1)
+	first := newRandomChoice(picker.Count, criteria.EqualsNumber, 1, x1, newRandomChoiceTrait("x2", 1))
+	first.Name = "first"
+	second := newRandomChoice(picker.Count, criteria.EqualsNumber, 1, y1, y2)
+	second.Name = "second"
+	third := newRandomChoice(picker.Count, criteria.EqualsNumber, 3, z1, newRandomChoiceTrait("z2", 1))
+	third.Name = "third"
+	rows := []*gurps.Trait{first, second, third}
+	s := newPickerSession(promptOperation{}, rows, false)
+	s.random.rnd = firstPick{}
+	script := &pickerScript{c: c}
+	followScript(script, s)
+	script.turns = []pickerTurn{
+		{"first 0", func() {
+			// As Auto Pick All does.
+			s.random.rest = true
+			c.True(s.pickRandomly(first))
+		}, unison.ModalResponseOK},
+		{"third 0", func() { c.True(s.chosen[y1], "second was settled at random") }, backResponse},
+		{"first 0", func() {
+			c.True(s.chosen[x1], "the picks Auto Pick All made are shown")
+			c.False(s.random.rest, "the picks still to come are no longer made at random")
+			c.False(s.chosen[y1], "what was picked at random since is taken back")
+		}, unison.ModalResponseOK},
+		{"second 0", func() { s.chosen[y2] = true }, unison.ModalResponseOK},
+		{"third 0", func() { s.chosen[z1] = true }, unison.ModalResponseUserBase},
+	}
+	rows, abort := resolveRows(s, rows)
+	c.False(abort)
+	c.Equal(0, len(script.turns), "every dialog expected came up")
+	c.Equal("x1 y2 z1", rowTree(rows))
+}
+
+// lastPick is the opposite of firstPick: it always draws the last of what it picks from.
+type lastPick struct{}
+
+func (lastPick) Intn(n int) int { return n - 1 }
+
+// TestPickerSessionBackPutsUpTheDialogWhilePickingRandomly verifies that the dialog Back returns to is put up again
+// while the picks still to come are made at random, although the draws that failed before it was first put up would
+// now succeed.
+func TestPickerSessionBackPutsUpTheDialogWhilePickingRandomly(t *testing.T) {
+	c := check.New(t)
+	a, y1 := newRandomChoiceTrait("a", 1), newRandomChoiceTrait("y1", 1)
+	// Drawn at random with lastPick, it takes both options, which its rule forbids; with firstPick, it takes neither.
+	first := newRandomChoice(picker.Count, criteria.NotEqualsNumber, 2, a, newRandomChoiceTrait("b", 1))
+	first.Name = "first"
+	second := newRandomChoice(picker.Count, criteria.EqualsNumber, 3, y1, newRandomChoiceTrait("y2", 1))
+	second.Name = "second"
+	rows := []*gurps.Trait{first, second}
+	s := newPickerSession(promptOperation{}, rows, false)
+	s.random.rnd = lastPick{}
+	// As Auto Pick All in an earlier part does.
+	s.random.rest = true
+	script := &pickerScript{c: c}
+	followScript(script, s)
+	script.turns = []pickerTurn{
+		{"first 0", func() {
+			s.chosen[a] = true
+			// From here on its draws succeed, as a real randomizer's can.
+			s.random.rnd = firstPick{}
+		}, unison.ModalResponseOK},
+		{"second 0", nil, backResponse},
+		{"first 0", func() { c.True(s.chosen[a], "the dialog is as it was left") }, unison.ModalResponseOK},
+		{"second 0", func() { s.chosen[y1] = true }, unison.ModalResponseUserBase},
+	}
+	rows, abort := resolveRows(s, rows)
+	c.False(abort)
+	c.Equal(0, len(script.turns), "every dialog expected came up")
+	c.Equal("a y1", rowTree(rows))
 }
 
 // TestPickerSessionChoosesModifiers verifies that modifiers chosen from the picker count as answered and check the
@@ -285,7 +669,7 @@ func TestPickerSessionChoosesModifiers(t *testing.T) {
 	asked = nil
 	answer = func([]*gurps.TraitModifier) bool { return false }
 	c.True(promptForModifierTargets(promptOperation{}, targets, &modifierPromptCount{total: len(targets)}, true,
-		s.modsAnswered, nil))
+		s.modsAnswered, nil, &modifierAnswers[*gurps.Trait]{}))
 	c.Equal([]string{"res (1 of 2) 1", "resPart (2 of 2) 1"}, asked, "only the choice left open is asked about")
 }
 
@@ -561,7 +945,7 @@ func TestPickerSessionChoosesPicks(t *testing.T) {
 	c.Equal("11 / 20", s.pillText(n["rose"]), "Override keeps picks that miss the rule")
 
 	asked = nil
-	rows, abort := s.processRows([]*gurps.Trait{n["root"]})
+	rows, abort := resolveRows(s, []*gurps.Trait{n["root"]})
 	c.False(abort)
 	c.Equal([]string{"root 0", "fit 0"}, asked, "only the choice left unanswered is asked")
 	names := make([]string, 0, len(rows))
@@ -635,7 +1019,7 @@ func TestPickerSessionChoosesPicksBacksOut(t *testing.T) {
 	c.False(s.pickerAnswered[fit])
 	s.chosen[fit] = false
 	s.runPicker, asked = answer, nil
-	_, abort := s.processRows([]*gurps.Trait{n["root"]})
+	_, abort := resolveRows(s, []*gurps.Trait{n["root"]})
 	c.False(abort)
 	c.Equal([]string{"root", "fit"}, asked)
 
@@ -917,7 +1301,7 @@ func TestPickerSessionOrganizingGroups(t *testing.T) {
 
 	choose(s, n, "fear", "honors", "cr", "status")
 	s.pickerAnswered[root], s.pickerAnswered[n["honors"]] = true, true
-	rows, abort := s.processRows([]*gurps.Trait{root})
+	rows, abort := resolveRows(s, []*gurps.Trait{root})
 	c.False(abort)
 	c.Equal("martial[fear cr] social[inner[status]]", rowTree(rows), "a nested choice dissolves into its group")
 	c.Nil(rows[0].Parent())
@@ -927,7 +1311,7 @@ func TestPickerSessionOrganizingGroups(t *testing.T) {
 	s, n = newOrganizedSession()
 	choose(s, n, "luck")
 	s.pickerAnswered[n["root"]] = true
-	rows, _ = s.processRows([]*gurps.Trait{n["root"]})
+	rows, _ = resolveRows(s, []*gurps.Trait{n["root"]})
 	c.Equal("luck", rowTree(rows), "a group with nothing picked is dropped")
 }
 

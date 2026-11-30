@@ -10,6 +10,7 @@
 package ux
 
 import (
+	"maps"
 	"slices"
 
 	"github.com/richardwilkes/gcs/v5/model/gurps"
@@ -135,21 +136,30 @@ type applyPart[T gurps.Node[T]] struct {
 	placed []T
 	// opened is set when place opened the parent, which is not part of the undo data (see setParentOpen).
 	opened bool
-	// asked holds the rows whose modifiers were answered from the template picker or at random, so aren't asked about
-	// again.
+	// asked holds the rows whose modifiers were answered from the template picker or at random, so are asked about again
+	// only for a mandatory choice they have left unmade (see modifiersToAskAbout).
 	asked map[T]bool
 	// groups holds the organizing groups kept with what was picked from them, inner ones first.
 	groups []T
+	// pickers holds what has been answered of the template choices among the rows while they are put to the user (see
+	// processPickers).
+	pickers *pickerSession[T]
+	// modifierAnswers and nameableAnswers hold what is kept of the prompts for the rows' modifiers and nameable keys
+	// while they are put to the user (see promptForModifierTargets and processNameables).
+	modifierAnswers modifierAnswers[T]
+	nameableAnswers nameableAnswers[T]
 }
 
 // applyPartOps is what applyTransfer needs of each part, whatever its row type.
 type applyPartOps interface {
 	normalizeChoices()
-	resolvePickers(op promptOperation, promptChoices bool, random *randomPicks) bool
+	startPickers(op promptOperation, promptChoices bool, random *randomPicks)
+	askPickers() bool
+	finishPickers() (undo func())
 	pickerContainers() []string
 	clearTemplateOnly()
 	clearSheetOnly()
-	answerModifiersRandomly(random *randomPicks) int
+	answerModifiersRandomly(random *randomPicks, run *promptRun) int
 	modifierTargetCount() int
 	promptForModifiers(op promptOperation, count *modifierPromptCount, random *randomPicks) bool
 	promptForNameables(op promptOperation) bool
@@ -165,13 +175,15 @@ type applyPartOps interface {
 // bring along with them.
 type applyParts struct {
 	// random makes the picks the user asks to have made at random, for every part.
-	random    randomPicks
-	bodyType  *gurps.Body
-	traits    applyPart[*gurps.Trait]
-	skills    applyPart[*gurps.Skill]
-	spells    applyPart[*gurps.Spell]
-	equipment applyPart[*gurps.Equipment]
-	notes     applyPart[*gurps.Note]
+	random randomPicks
+	// modifierCount numbers the modifier prompts while they are put to the user (see promptForModifiers).
+	modifierCount *modifierPromptCount
+	bodyType      *gurps.Body
+	traits        applyPart[*gurps.Trait]
+	skills        applyPart[*gurps.Skill]
+	spells        applyPart[*gurps.Spell]
+	equipment     applyPart[*gurps.Equipment]
+	notes         applyPart[*gurps.Note]
 }
 
 // newApplyParts returns parts holding just the one given part.
@@ -211,20 +223,31 @@ func (a *applyParts) each(fn func(part applyPartOps)) {
 }
 
 // promptForModifiers puts up the modifier prompts for the rows of every part, numbering them across all of the parts
-// rather than starting over with each, since the user sees them as one run. Once the remaining picks are to be made at
-// random, whether from the start or from one of these prompts, the prompts still to come that ask for one are answered
-// at once, so that they aren't counted. Returns false if a prompt was canceled.
+// rather than starting over with each, since the user sees them as one run. They are counted when they start, which
+// they do again only once the operation's run has gone back before them (see promptRun). Once the remaining picks are
+// to be made at random, whether from the start or from one of these prompts, the prompts still to come that ask for
+// one are answered at once, so that they aren't counted. Returns false if a prompt was canceled or closed with Back.
 func (a *applyParts) promptForModifiers(op promptOperation) bool {
-	count := &modifierPromptCount{answerRest: func() int {
-		answered := 0
-		a.each(func(part applyPartOps) { answered += part.answerModifiersRandomly(&a.random) })
-		return answered
-	}}
-	a.each(func(part applyPartOps) { count.total += part.modifierTargetCount() })
-	if a.random.rest {
-		count.randomRest()
+	if a.modifierCount == nil {
+		count := &modifierPromptCount{answerRest: func() int {
+			answered := 0
+			a.each(func(part applyPartOps) { answered += part.answerModifiersRandomly(&a.random, op.run) })
+			return answered
+		}}
+		a.each(func(part applyPartOps) { count.total += part.modifierTargetCount() })
+		a.modifierCount = count
+		op.run.undoWithLast(func() { a.modifierCount = nil })
+		if a.random.rest {
+			count.randomRest()
+		}
 	}
-	return a.all(func(part applyPartOps) bool { return part.promptForModifiers(op, count, &a.random) })
+	return a.all(func(part applyPartOps) bool { return part.promptForModifiers(op, a.modifierCount, &a.random) })
+}
+
+// startPickers readies the template choices of every part to be put to the user (see processPickers), unless they
+// already are.
+func (a *applyParts) startPickers(op promptOperation, promptChoices bool) {
+	a.each(func(part applyPartOps) { part.startPickers(op, promptChoices, &a.random) })
 }
 
 // goInto returns true if one of the parts goes into the table with the reference key.
@@ -243,19 +266,46 @@ func (p *applyPart[T]) normalizeChoices() {
 	gurps.NormalizeTemplateChoiceContainers(p.rows...)
 }
 
-func (p *applyPart[T]) resolvePickers(op promptOperation, promptChoices bool, random *randomPicks) bool {
-	s := newPickerSession(op, p.rows, promptChoices)
-	if random != nil {
-		s.random = random
+// startPickers, askPickers and finishPickers put the template choices among the rows to the user (see processPickers):
+// startPickers before any is asked about, askPickers whenever the run comes to them, and finishPickers once every
+// part's are answered, replacing them with what was picked and returning what puts them back, so that the dialogs find
+// their options in place again.
+func (p *applyPart[T]) startPickers(op promptOperation, promptChoices bool, random *randomPicks) {
+	if p.pickers == nil {
+		p.pickers = newPickerSession(op, p.rows, promptChoices)
+		p.pickers.random = random
 	}
-	revised, abort := s.processRows(p.rows)
-	if abort {
+}
+
+func (p *applyPart[T]) askPickers() bool {
+	return p.pickers.askRows(p.rows)
+}
+
+func (p *applyPart[T]) finishPickers() (undo func()) {
+	type place struct {
+		row, parent T
+		children    []T
+	}
+	var places []place
+	gurps.Traverse(func(row T) bool {
+		places = append(places, place{row: row, parent: row.Parent(), children: row.NodeChildren()})
 		return false
+	}, false, false, p.rows...)
+	rows, sessionGroups := p.rows, p.pickers.groups
+	p.rows = p.pickers.processRows(p.rows)
+	// A copy, since the modifier prompts add to it.
+	p.asked = maps.Clone(p.pickers.modsAnswered)
+	p.groups = p.pickers.groups
+	return func() {
+		for _, one := range places {
+			one.row.SetParent(one.parent)
+			if one.row.Container() {
+				one.row.SetChildren(one.children)
+			}
+		}
+		// The asked rows and groups are left alone, as nothing reads them before finishPickers sets them again.
+		p.rows, p.pickers.groups = rows, sessionGroups
 	}
-	p.rows = revised
-	p.asked = s.modsAnswered
-	p.groups = s.groups
-	return true
 }
 
 func (p *applyPart[T]) pickerContainers() []string {
@@ -279,16 +329,23 @@ func (p *applyPart[T]) clearSheetOnly() {
 }
 
 // answerModifiersRandomly answers, in its place, each modifier prompt for the rows that asks for a pick (see the
-// function of the same name), which leaves it out of those still to be put up. Returns how many it answered.
-func (p *applyPart[T]) answerModifiersRandomly(random *randomPicks) int {
+// function of the same name), which leaves it out of those still to be put up, and records what takes each answer back
+// with the run (see promptRun.undoWithLast). Returns how many it answered.
+func (p *applyPart[T]) answerModifiersRandomly(random *randomPicks, run *promptRun) int {
 	requirePicks := p.requirePicks()
 	answered := 0
 	for _, target := range modifierTargets(p.rows, requirePicks, p.asked) {
+		before := modifierStates(target)
 		if answerModifiersRandomly(target, requirePicks, p.asked[target], random.intn) {
 			if p.asked == nil {
 				p.asked = make(map[T]bool)
 			}
+			wasAsked := saveEntry(p.asked, target)
 			p.asked[target] = true
+			run.undoWithLast(func() {
+				setModifierStates(before)
+				wasAsked.putBack(func(v bool) { p.asked[target] = v }, func() { delete(p.asked, target) })
+			})
 			answered++
 		}
 	}
@@ -304,9 +361,10 @@ func (p *applyPart[T]) requirePicks() bool {
 	return transferKindOf(p.table) == transferSheet
 }
 
-// promptForModifiers and promptForNameables put up the prompts for the rows' modifiers and nameable keys. Neither
-// rebuilds or reports anything: the rows aren't in a table yet, and applyTransfer does both once the answers are in.
-// promptForModifiers numbers its prompts as count says.
+// promptForModifiers and promptForNameables put up the prompts for the rows' modifiers and nameable keys, as part of
+// the operation's run, the former passing over those already answered (see promptForModifierTargets and
+// processNameables). Neither rebuilds or reports anything: the rows aren't in a table yet, and applyTransfer does both
+// once the answers are in. promptForModifiers numbers its prompts as count says.
 func (p *applyPart[T]) promptForModifiers(op promptOperation, count *modifierPromptCount, random *randomPicks) bool {
 	requirePicks := p.requirePicks()
 	if p.asked == nil {
@@ -314,11 +372,11 @@ func (p *applyPart[T]) promptForModifiers(op promptOperation, count *modifierPro
 		p.asked = make(map[T]bool)
 	}
 	targets := modifierTargets(p.rows, requirePicks, p.asked)
-	return promptForModifierTargets(op, targets, count, requirePicks, p.asked, random)
+	return promptForModifierTargets(op, targets, count, requirePicks, p.asked, random, &p.modifierAnswers)
 }
 
 func (p *applyPart[T]) promptForNameables(op promptOperation) bool {
-	return processNameables(op, p.rows)
+	return processNameables(op, p.rows, &p.nameableAnswers)
 }
 
 // place puts the rows into their table and leaves them selected. With merge, the points of any row that duplicates one
@@ -425,11 +483,12 @@ func (p *applyPart[T]) changed() (unison.Paneler, Rebuildable) {
 // applyTransfer applies the parts to the destination -- a sheet having a template applied to it, or the table rows are
 // being copied or dropped into -- going through the steps opts selects. It works in two phases. First, every question
 // is put to the user against the incoming rows alone, before they have been added to anything: the template choices,
-// the modifiers, the nameables, the ancestry question and the randomization. Canceling any of them discards the rows,
-// leaving the destination exactly as it was, and returns false. Only once every answer is in is the destination
-// changed, all at once, and the change is recorded as a single undo edit with the given name. The operation describes
-// the transfer, such as "Copying Broadsword to Sir Bob", and each question shows it (see newOperationLabel), since the
-// questions are otherwise asked with nothing around them to say what they are part of.
+// the modifiers, the nameables, among which Back returns to the one before (see promptForTransfer), then the ancestry
+// question and the randomization. Canceling any of them discards the rows, leaving the destination exactly as it was,
+// and returns false. Only once every answer is in is the destination changed, all at once, and the change is recorded
+// as a single undo edit with the given name. The operation describes the transfer, such as "Copying Broadsword to Sir
+// Bob", and each question shows it (see newOperationLabel), since the questions are otherwise asked with nothing around
+// them to say what they are part of.
 func applyTransfer(destination unison.Paneler, parts *applyParts, opts applyOptions, op promptOperation, editName string) bool {
 	if !promptForTransfer(parts, opts, op) {
 		return false
@@ -526,24 +585,119 @@ func applyTransfer(destination unison.Paneler, parts *applyParts, opts applyOpti
 }
 
 // promptForTransfer puts the questions about the incoming rows alone to the user, as opts selects: the template
-// choices, the removal of template-only data, the modifiers and the nameables. It returns false if any of them is
+// choices, the removal of template-only data, the modifiers and the nameables. They are put as one run (see promptRun),
+// in which Back in a template choice, modifier or substitutions prompt returns to the one answered before it, whichever
+// of those it was; the removal question offers no Back and is never returned to. It returns false if any of them is
 // canceled. The rows must be clones, since the answers change them even when a later question is canceled.
 func promptForTransfer(parts *applyParts, opts applyOptions, op promptOperation) bool {
 	// Normalizing comes first so that no prompt asks about modifiers or nameables a choice container is about to lose.
 	if opts.normalizeChoices {
 		parts.each(applyPartOps.normalizeChoices)
 	}
-	if opts.resolvePickers && !promptForPickers(op, parts, opts.promptForChoices) {
-		return false
+	run := &promptRun{}
+	op.run = run
+	var stages []func() bool
+	if opts.resolvePickers {
+		stages = append(stages, func() bool { return promptForPickers(op, parts, opts.promptForChoices) })
 	}
 	if opts.clearTemplateOnly {
-		if pickerContainers := parts.pickerContainers(); len(pickerContainers) != 0 &&
-			!confirmTemplatePickerDataRemoval(op, pickerContainers) {
+		stages = append(stages, func() bool {
+			pickerContainers := parts.pickerContainers()
+			return len(pickerContainers) == 0 || confirmTemplatePickerDataRemoval(op, pickerContainers)
+		})
+	}
+	if opts.promptForChoices {
+		stages = append(stages, func() bool { return parts.promptForModifiers(op) })
+		parts.each(func(part applyPartOps) {
+			stages = append(stages, func() bool { return part.promptForNameables(op) })
+		})
+	}
+	return run.ask(stages...)
+}
+
+// backResponse is the response code of a prompt's Back button, which follows those of its random buttons.
+const backResponse = autoPickAllResponse + 1
+
+// promptRun puts the prompts of one transfer to the user, stage by stage (see promptForTransfer), keeping those
+// answered so far so that Back can return to each in turn, the last first. A prompt closed with Back tells the run so
+// (see goBack) and reports itself as not answered, as a canceled one does, which its stage passes on.
+type promptRun struct {
+	// steps holds the prompts answered so far, in order.
+	steps []promptStep
+	// stage is the index of the stage being asked.
+	stage int
+	// back is set when a prompt is closed with Back, until the run returns to the prompt before it.
+	back bool
+}
+
+// promptStep is a prompt of the run that was answered.
+type promptStep struct {
+	// undo holds what takes back the answer, then what takes back each thing done since without a prompt, such as picks
+	// made at random (see undoWithLast). They are run last first.
+	undo  []func()
+	stage int
+}
+
+// ask calls each of the stages in turn, each putting its prompts to the user and returning false if one wasn't
+// answered. When that was because of Back, it takes back the last prompt answered and asks again from its stage, which
+// passes over the prompts answered before it and so puts that one up again. Returns false if a prompt was canceled.
+func (r *promptRun) ask(stages ...func() bool) bool {
+	for r.stage = 0; r.stage < len(stages); {
+		if stages[r.stage]() {
+			r.stage++
+			continue
+		}
+		if !r.back {
 			return false
 		}
+		r.back = false
+		if last := len(r.steps) - 1; last >= 0 {
+			step := r.steps[last]
+			r.steps = r.steps[:last]
+			for _, undo := range slices.Backward(step.undo) {
+				undo()
+			}
+			r.stage = step.stage
+		}
 	}
-	return !opts.promptForChoices ||
-		(parts.promptForModifiers(op) && parts.all(func(part applyPartOps) bool { return part.promptForNameables(op) }))
+	return true
+}
+
+// answered records a prompt of the stage being asked as answered, with what takes the answer back. A nil run records
+// nothing.
+func (r *promptRun) answered(undo func()) {
+	if r != nil {
+		r.steps = append(r.steps, promptStep{undo: []func(){undo}, stage: r.stage})
+	}
+}
+
+// undoWithLast records what takes back something done without a prompt, such as picks made at random, which Back to the
+// last prompt answered takes back along with its answer. What was done before any was answered stays, as there is no
+// prompt before it for Back to return to.
+func (r *promptRun) undoWithLast(undo func()) {
+	if r == nil {
+		return
+	}
+	if last := len(r.steps) - 1; last >= 0 {
+		r.steps[last].undo = append(r.steps[last].undo, undo)
+	}
+}
+
+// canGoBack returns true if a prompt was answered for Back to return to. A nil run has none.
+func (r *promptRun) canGoBack() bool {
+	return r != nil && len(r.steps) != 0
+}
+
+// goBack records that the prompt being shown was closed with Back.
+func (r *promptRun) goBack() {
+	if r != nil {
+		r.back = true
+	}
+}
+
+// wentBack returns true if the prompt last closed was closed with Back.
+func (r *promptRun) wentBack() bool {
+	return r != nil && r.back
 }
 
 // ancestryNames returns the names of the ancestry containers, with their nameables replaced.

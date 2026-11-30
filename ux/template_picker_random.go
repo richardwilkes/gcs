@@ -84,55 +84,11 @@ func (e savedEntry[V]) putBack(set func(V), remove func()) {
 	}
 }
 
-// keep returns what puts back the answers, what choices are expected to come to and the enabled modifiers at or below
-// the row. Unlike snapshot, it leaves the rest of the session alone and may be called more than once.
+// keep returns what puts back everything a picker dialog can change at or below the row (see record). Unlike snapshot,
+// it leaves the rest of the session alone and may be called more than once.
 func (s *pickerSession[T]) keep(row T) (restore func()) {
-	type saved struct {
-		row                                            T
-		chosen, pickerAnswered, modsAnswered, modsKept savedEntry[bool]
-		expected                                       [3]savedEntry[gurps.NumericRange]
-	}
-	kinds := [3]picker.Type{picker.Points, picker.Value, picker.Weight}
-	var rows []saved
-	var undo []func()
-	gurps.Traverse(func(one T) bool {
-		entry := saved{
-			row:            one,
-			chosen:         saveEntry(s.chosen, one),
-			pickerAnswered: saveEntry(s.pickerAnswered, one),
-			modsAnswered:   saveEntry(s.modsAnswered, one),
-			modsKept:       saveEntry(s.modsKept, one),
-		}
-		for i, kind := range kinds {
-			entry.expected[i] = saveEntry(s.expected, pickerMeasureKey[T]{one, kind})
-		}
-		rows = append(rows, entry)
-		switch item := any(one).(type) {
-		case *gurps.Trait:
-			undo = snapshotEnabled(undo, item.Modifiers)
-		case *gurps.Equipment:
-			undo = snapshotEnabled(undo, item.Modifiers)
-		}
-		return false
-	}, false, false, row)
-	return func() {
-		for _, entry := range rows {
-			one := entry.row
-			entry.chosen.putBack(func(v bool) { s.chosen[one] = v }, func() { delete(s.chosen, one) })
-			entry.pickerAnswered.putBack(func(v bool) { s.pickerAnswered[one] = v },
-				func() { delete(s.pickerAnswered, one) })
-			entry.modsAnswered.putBack(func(v bool) { s.modsAnswered[one] = v }, func() { delete(s.modsAnswered, one) })
-			entry.modsKept.putBack(func(v bool) { s.modsKept[one] = v }, func() { delete(s.modsKept, one) })
-			for i, kind := range kinds {
-				key := pickerMeasureKey[T]{one, kind}
-				entry.expected[i].putBack(func(v gurps.NumericRange) { s.expected[key] = v },
-					func() { delete(s.expected, key) })
-			}
-		}
-		for _, one := range undo {
-			one()
-		}
-	}
+	saved := s.record(row)
+	return func() { s.putBack(saved) }
 }
 
 // pickRandomly adds picks made at random to those the container already has until its rule is met, settling whatever

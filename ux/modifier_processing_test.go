@@ -122,7 +122,7 @@ func forbidModifierPrompts(t *testing.T) {
 func processModifiers[T gurps.Node[T]](rows []T, requirePicks bool) bool {
 	targets := modifierTargets(rows, requirePicks, nil)
 	return promptForModifierTargets(promptOperation{}, targets, &modifierPromptCount{total: len(targets)}, requirePicks,
-		nil, nil)
+		nil, nil, &modifierAnswers[T]{})
 }
 
 // TestModifierPromptsCountOnlyRowsWithModifiers verifies that a row without modifiers is neither prompted for nor
@@ -529,4 +529,49 @@ func TestRemainingModifierPromptsAreAnsweredRandomly(t *testing.T) {
 	c.True(parts.promptForModifiers(promptOperation{}))
 	c.Equal([]string{"First (1 of 2)"}, asked, "the equipment's prompt, in a later list, is answered rather than put up")
 	c.True(item.Modifiers[0].Children[0].Enabled(), "the equipment's pick was made")
+}
+
+// A modifier prompt of a run offers Back once a prompt of the run before it was answered, and Back closes it
+// unanswered, telling the run, with what was set in it kept. One put up from the template picker, or outside a run,
+// never offers it.
+func TestModifierPromptOffersBackOnlyWithAPromptOfItsRunBefore(t *testing.T) {
+	c := check.New(t)
+	screen, wnd := uxtest.StartHeadlessWorkspace(t, c)
+	answered := &promptRun{}
+	answered.answered(func() {})
+	for _, one := range []struct {
+		name  string
+		run   *promptRun
+		early *earlyModifierPrompt
+		back  bool
+	}{
+		{name: "after a prompt of the run", run: answered, back: true},
+		{name: "first of the run", run: &promptRun{}},
+		{name: "outside a run"},
+		{name: "from the picker", run: answered, early: &earlyModifierPrompt{cost: func() string { return "" }}},
+	} {
+		plain := newNamedTraitModifier("Plain", false)
+		info := &modifierPromptInfo{op: promptOperation{run: one.run}, name: "Blast", early: one.early}
+		done, canceled := false, false
+		c.True(screen.Post(func() {
+			_, canceled = showModifiersDialog(info, []*gurps.TraitModifier{plain})
+			done = true
+		}))
+		screen.Sync()
+		dialogWnd, dialog := modalDialog(t, screen, wnd)
+		var back *unison.Button
+		screen.Do(func() { back = buttonWithTitle(dialogWnd.Content(), "Back") })
+		c.Equal(one.back, back != nil, one.name)
+		if back != nil {
+			var box *unison.CheckBox
+			screen.Do(func() { box = uxtest.PanelsOfType[*unison.CheckBox](dialogWnd.Content())[0] })
+			screen.Click(screen.PanelCenter(box))
+			screen.Click(screen.PanelCenter(back))
+			c.True(canceled && one.run.wentBack(), "%s: it went back", one.name)
+			c.True(plain.Enabled(), "%s: what was set in it is kept", one.name)
+		} else {
+			screen.Click(screen.PanelCenter(dialogButton(t, screen, dialog, unison.ModalResponseCancel)))
+		}
+		c.True(done, "%s: the prompt has returned", one.name)
+	}
 }

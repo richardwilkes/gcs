@@ -10,6 +10,7 @@
 package ux
 
 import (
+	"maps"
 	"slices"
 	"strings"
 
@@ -29,7 +30,8 @@ import (
 )
 
 // The modifier prompts are held in variables so that tests can substitute non-interactive implementations. Each reports
-// whether any modifier was changed and whether the prompt was canceled.
+// whether any modifier was changed and whether the prompt was canceled or closed with Back, which keeps what was set in
+// it and tells the run (see promptRun.goBack).
 var (
 	promptForTraitModifiers     = showModifiersDialog[*gurps.TraitModifier]
 	promptForEquipmentModifiers = showModifiersDialog[*gurps.EquipmentModifier]
@@ -101,18 +103,26 @@ func (c *modifierPromptCount) randomRest() {
 }
 
 // promptForModifierTargets puts up the modifier prompt for each of the targets (see modifierTargets) that still has
-// something to ask, numbered as count says, since one transfer may ask about the rows of several lists. Once a prompt
-// asks random (which may be nil) to make the remaining picks, those of the prompts still to come are made at once (see
-// modifierPromptCount.randomRest). Returns false if the user canceled a prompt, in which case no further prompts are
-// shown.
-func promptForModifierTargets[T gurps.Node[T]](op promptOperation, targets []T, count *modifierPromptCount, requirePicks bool, asked map[T]bool, random *randomPicks) bool {
+// something to ask and that answers doesn't hold as answered, numbered as count says, since one transfer may ask about
+// the rows of several lists. Once a prompt asks random (which may be nil) to make the remaining picks, those of the
+// prompts still to come are made at once (see modifierPromptCount.randomRest). Each prompt answered is recorded with
+// the operation's run, so that Back to it takes back its answer and its place in the count. What was set in a prompt
+// when Back left it or took it back is set again when it is put up again (see modifierAnswers). Returns false if the
+// user canceled a prompt or closed it with Back, in which case no further prompts are shown.
+func promptForModifierTargets[T gurps.Node[T]](op promptOperation, targets []T, count *modifierPromptCount, requirePicks bool, asked map[T]bool, random *randomPicks, answers *modifierAnswers[T]) bool {
 	for _, row := range targets {
+		if answers.answered[row] {
+			continue
+		}
 		// A row answered at random since the targets were found has nothing left to ask.
-		ask := modifierPromptOf(row, requirePicks, asked[row])
+		wasAsked := asked[row]
+		ask := modifierPromptOf(row, requirePicks, wasAsked)
 		if ask == nil {
 			continue
 		}
-		rest := random.remaining()
+		before := modifierStates(row)
+		answers.restore(row, before, wasAsked)
+		shown, total, rest := count.shown, count.total, random.remaining()
 		count.shown++
 		if ask(&modifierPromptInfo{
 			op:           op,
@@ -123,13 +133,101 @@ func promptForModifierTargets[T gurps.Node[T]](op promptOperation, targets []T, 
 			requirePicks: requirePicks,
 			random:       random,
 		}) {
+			if op.run.wentBack() {
+				answers.keep(row, before, wasAsked)
+			}
 			return false
 		}
+		answers.answer(row)
+		op.run.answered(func() {
+			answers.keep(row, before, wasAsked)
+			delete(answers.answered, row)
+			count.shown, count.total = shown, total
+			if random != nil {
+				random.rest = rest
+			}
+		})
 		if !rest && random.remaining() {
 			count.randomRest()
 		}
 	}
 	return true
+}
+
+// modifierAnswers holds what the modifier prompts of a run have been answered with for the rows of one list (see
+// promptForModifierTargets). The zero value is ready to use.
+type modifierAnswers[T gurps.Node[T]] struct {
+	// answered holds the rows whose prompt was answered, until Back takes that back.
+	answered map[T]bool
+	// drafts holds, for each row whose prompt Back left or took back, what was set in it then (see keep).
+	drafts map[T]modifierDraft
+}
+
+// modifierDraft is what was set in a row's modifier prompt, to be put back when the prompt is put up again.
+type modifierDraft struct {
+	// base holds whether each of the row's modifiers was enabled before the prompt, and set whether each was as left.
+	base, set map[gurps.GeneralModifier]bool
+	// asked is whether the row counted as asked about already, which decides what the prompt asks about.
+	asked bool
+}
+
+func (a *modifierAnswers[T]) answer(row T) {
+	if a.answered == nil {
+		a.answered = make(map[T]bool)
+	}
+	a.answered[row] = true
+}
+
+// keep takes back what is set on the row's modifiers, putting back the states they had before its prompt, and keeps it
+// for restore. asked is whether the row counted as asked about already when its prompt was put up.
+func (a *modifierAnswers[T]) keep(row T, before map[gurps.GeneralModifier]bool, asked bool) {
+	if a.drafts == nil {
+		a.drafts = make(map[T]modifierDraft)
+	}
+	a.drafts[row] = modifierDraft{base: before, set: modifierStates(row), asked: asked}
+	setModifierStates(before)
+}
+
+// restore sets the row's modifiers as keep found them, provided they, and whether the row counts as asked about, are
+// still as they were before its prompt then, so that it asks about the same modifiers and changes no others. Anything
+// kept is dropped either way, being of no use once the prompt is up.
+func (a *modifierAnswers[T]) restore(row T, now map[gurps.GeneralModifier]bool, asked bool) {
+	draft, ok := a.drafts[row]
+	if !ok {
+		return
+	}
+	delete(a.drafts, row)
+	if draft.asked == asked && maps.Equal(draft.base, now) {
+		setModifierStates(draft.set)
+	}
+}
+
+// modifierStates returns whether each of the row's modifiers, however deep, is enabled.
+func modifierStates[T gurps.Node[T]](row T) map[gurps.GeneralModifier]bool {
+	states := make(map[gurps.GeneralModifier]bool)
+	switch item := any(row).(type) {
+	case *gurps.Trait:
+		addModifierStates(states, item.Modifiers)
+	case *gurps.Equipment:
+		addModifierStates(states, item.Modifiers)
+	}
+	return states
+}
+
+func addModifierStates[M gurps.Node[M]](states map[gurps.GeneralModifier]bool, modifiers []M) {
+	gurps.Traverse(func(one M) bool {
+		if gm, ok := any(one).(gurps.GeneralModifier); ok {
+			states[gm] = gm.Enabled()
+		}
+		return false
+	}, false, false, modifiers...)
+}
+
+// setModifierStates enables or disables each of the modifiers as the states say.
+func setModifierStates(states map[gurps.GeneralModifier]bool) {
+	for gm, enabled := range states {
+		gm.SetDisabled(!enabled)
+	}
 }
 
 // answerModifiersRandomly answers the modifier prompt for the row (see modifierPromptOf) in its place when it asks for
@@ -153,8 +251,8 @@ func pickMandatoryModifierChoices[M gurps.Node[M]](modifiers []M, requirePicks b
 	return requirePicks && gurps.PickUnresolvedModifierChoices(intn, modifiers...)
 }
 
-// modifierPromptOf returns what puts up the prompt for the row's modifiers and reports whether it was canceled, or nil
-// if the row has none to ask about (see modifiersToAskAbout).
+// modifierPromptOf returns what puts up the prompt for the row's modifiers and reports whether it was canceled or
+// closed with Back, or nil if the row has none to ask about (see modifiersToAskAbout).
 func modifierPromptOf[T gurps.Node[T]](row T, requirePicks, asked bool) func(info *modifierPromptInfo) bool {
 	switch t := any(row).(type) {
 	case *gurps.Trait:
@@ -257,6 +355,11 @@ func showModifiersDialog[T gurps.Node[T]](info *modifierPromptInfo, modifiers []
 			buttons[1],
 		}
 	}
+	// One put up early is part of the picker it is put up from, which has the run's Back.
+	back := early == nil && info.op.run.canGoBack()
+	if back {
+		buttons = slices.Insert(buttons, 0, &unison.DialogButtonInfo{Title: i18n.Text("Back"), ResponseCode: backResponse})
+	}
 	op := info.op.at(promptstep.Modifiers)
 	panel, scroll := newListQuestionPanel(op, header, selection.list, extraHeaders...)
 	// The list has room for as many rows as the template picker's, however few modifiers it holds.
@@ -295,6 +398,9 @@ func showModifiersDialog[T gurps.Node[T]](info *modifierPromptInfo, modifiers []
 		})
 	}
 	holdMinSizeOnDisplay(dialog.Window())
+	if back {
+		dialog.Button(backResponse).Tooltip = newWrappedTooltip(i18n.Text("Return to the previous prompt to change it, keeping what is set here in case these modifiers come up again"))
+	}
 	selection.onChange = func() {
 		complete := selection.complete()
 		dialog.Button(unison.ModalResponseOK).SetEnabled(complete)
@@ -316,6 +422,11 @@ func showModifiersDialog[T gurps.Node[T]](info *modifierPromptInfo, modifiers []
 		)
 	}
 	response := dialog.RunModal()
+	if response == backResponse {
+		// Kept on the modifiers, for the run to take back and put up again (see modifierAnswers.keep).
+		info.op.run.goBack()
+		return selection.apply(), true
+	}
 	if response != unison.ModalResponseOK && response != unison.ModalResponseUserBase &&
 		response != autoPickResponse {
 		return false, true

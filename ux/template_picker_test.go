@@ -286,6 +286,124 @@ func TestPickerRowNameClicksItsCheckbox(t *testing.T) {
 	c.True(closed, "the dialog has closed")
 }
 
+// TestPickersGoBackAcrossParts verifies that Back in the first dialog of a part returns to the last dialog of the part
+// before it, and that going on from there comes back to the later part with what was checked in it.
+func TestPickersGoBackAcrossParts(t *testing.T) {
+	c := check.New(t)
+	traits := newChoiceTrait("Traits", "First", "Second")
+	first, second := traits.Children[0], traits.Children[1]
+	skills := gurps.NewSkillChoiceContainer(nil, nil)
+	skills.TemplatePicker.Qualifier.Compare = criteria.EqualsNumber
+	skills.TemplatePicker.Qualifier.Qualifier = fxp.One
+	karate := newTestSkill("Karate", fxp.One, nil)
+	skills.Children = []*gurps.Skill{newTestSkill("Brawling", fxp.One, nil), karate}
+	SetParents(skills.Children, skills)
+	parts := &applyParts{
+		traits: applyPart[*gurps.Trait]{rows: []*gurps.Trait{traits}},
+		skills: applyPart[*gurps.Skill]{rows: []*gurps.Skill{skills}},
+	}
+	op := promptOperation{run: &promptRun{}}
+	parts.startPickers(op, false)
+	ts, ss := parts.traits.pickers, parts.skills.pickers
+	script := &pickerScript{c: c}
+	followScript(script, ts)
+	followScript(script, ss)
+	script.turns = []pickerTurn{
+		{"Traits 0", func() { ts.chosen[first] = true }, unison.ModalResponseOK},
+		{skills.String() + " 0", func() { ss.chosen[karate] = true }, backResponse},
+		{"Traits 0", func() {
+			c.True(ts.chosen[first], "the traits dialog is as it was left")
+			ts.chosen[first], ts.chosen[second] = false, true
+		}, unison.ModalResponseOK},
+		{skills.String() + " 0", func() {
+			c.True(ss.chosen[karate], "what was checked before Back is still checked")
+		}, unison.ModalResponseOK},
+	}
+	c.True(op.run.ask(func() bool { return processPickers(op, parts, false) }))
+	c.Equal(0, len(script.turns), "every dialog expected came up")
+	c.Equal([]*gurps.Trait{second}, parts.traits.rows)
+	c.Equal([]*gurps.Skill{karate}, parts.skills.rows)
+}
+
+// A top-level picker offers Back once a picker before it was answered, and one stacked on another never does.
+func TestPickerOffersBackOnlyWithADialogBefore(t *testing.T) {
+	c := check.New(t)
+	screen, wnd := uxtest.StartHeadlessWorkspace(t, c)
+	second := newChoiceTrait("Second", "d")
+	inner := newChoiceTrait("Inner", "x", "y")
+	inner.SetParent(second)
+	second.Children = append([]*gurps.Trait{inner}, second.Children...)
+	parts := &applyParts{
+		traits: applyPart[*gurps.Trait]{rows: []*gurps.Trait{newChoiceTrait("First", "a", "b"), second}},
+	}
+	done, ok := false, true
+	c.True(screen.Post(func() {
+		ok = promptForTransfer(parts, applyOptions{resolvePickers: true}, promptOperation{})
+		done = true
+	}))
+	// Whatever is still up when the test ends is dismissed, so that it fails the test rather than hanging it.
+	t.Cleanup(func() {
+		for range 5 {
+			if done {
+				return
+			}
+			screen.KeyPress(unison.KeyEscape, mod.None)
+		}
+	})
+	screen.Sync()
+	// current returns the dialog that has the focus, and its button with the title, or nil if it has none.
+	current := func(title string) (dialog *unison.Dialog, button *unison.Button) {
+		focused := screen.FocusedWindow()
+		if focused == nil || focused == wnd {
+			t.Fatal("a dialog must be up")
+		}
+		screen.Do(func() {
+			if d, isDialog := focused.ClientData()[unison.DialogClientDataKey].(*unison.Dialog); isDialog {
+				dialog = d
+			}
+			button = buttonWithTitle(focused.Content(), title)
+		})
+		return dialog, button
+	}
+	dialog, back := current("Back")
+	c.Nil(back, "the first picker has none before it to go back to")
+	screen.Click(screen.PanelCenter(dialogButton(t, screen, dialog, unison.ModalResponseUserBase)))
+	_, back = current("Back")
+	if back == nil {
+		t.Fatal("the second picker must go back to the first")
+	}
+	var choose *unison.Button
+	secondWnd := screen.FocusedWindow()
+	screen.Do(func() {
+		for _, p := range uxtest.PanelsMatching(secondWnd.Content(), func(p *unison.Panel) bool {
+			return p.Accessibility.Name == "Choose from Inner"
+		}) {
+			if button, isButton := p.Self.(*unison.Button); isButton {
+				choose = button
+			}
+		}
+	})
+	if choose == nil {
+		t.Fatal("the nested choice must have a button to choose from it")
+	}
+	screen.Click(screen.PanelCenter(choose))
+	_, clearButton := current("Clear Selections")
+	c.NotNil(clearButton, "the picker stacked on the second is up")
+	_, stackedBack := current("Back")
+	c.Nil(stackedBack, "a picker stacked on another has no Back")
+	screen.KeyPress(unison.KeyEscape, mod.None)
+	_, back = current("Back")
+	if back == nil {
+		t.Fatal("the second picker must be up again")
+	}
+	screen.Click(screen.PanelCenter(back))
+	_, back = current("Back")
+	c.Nil(back, "back at the first picker, there is none before it")
+	screen.KeyPress(unison.KeyEscape, mod.None)
+	c.True(done, "canceling the first picker ends the run")
+	c.False(ok)
+}
+
 // A picker stacked on another clears its own options with Clear Selections, and stays up.
 func TestPickerClearSelections(t *testing.T) {
 	c := check.New(t)

@@ -11,6 +11,9 @@ package ux
 
 import (
 	"fmt"
+	"maps"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/richardwilkes/gcs/v5/model/criteria"
@@ -20,6 +23,7 @@ import (
 	"github.com/richardwilkes/gcs/v5/model/gurps/enums/eqcontainer"
 	"github.com/richardwilkes/gcs/v5/model/gurps/enums/picker"
 	"github.com/richardwilkes/gcs/v5/model/gurps/enums/study"
+	"github.com/richardwilkes/gcs/v5/model/nameable"
 	"github.com/richardwilkes/gcs/v5/ux/uxtest"
 	"github.com/richardwilkes/toolbox/v2/check"
 	"github.com/richardwilkes/unison"
@@ -969,9 +973,10 @@ func TestPickerGroupsReachTheTable(t *testing.T) {
 		sheet.Entity().Skills = []*gurps.Skill{brawling, karate}
 		sheet.Rebuild(true)
 	})
-	part := &applyPart[*gurps.Skill]{table: sheet.Skills.Table, rows: []*gurps.Skill{choice}, index: -1}
+	parts := newApplyParts(applyPart[*gurps.Skill]{table: sheet.Skills.Table, rows: []*gurps.Skill{choice}, index: -1})
+	part := &parts.skills
 	resolved := false
-	c.True(screen.Post(func() { resolved = part.resolvePickers(promptOperation{}, false, nil) }))
+	c.True(screen.Post(func() { resolved = processPickers(promptOperation{}, parts, false) }))
 	screen.Sync()
 	dialogWnd, dialog := modalDialog(t, screen, wnd)
 	var boxes []*unison.CheckBox
@@ -1018,4 +1023,341 @@ func TestPromptRequiresPicksOnlyForSheets(t *testing.T) {
 	toLoot := &applyPart[*gurps.Equipment]{table: loot.Equipment.Table, rows: []*gurps.Equipment{equipment}}
 	c.True(toLoot.promptForModifiers(promptOperation{}, &modifierPromptCount{total: 1}, nil))
 	c.Equal([]bool{true}, equipmentAsked, "a loot sheet requires it")
+}
+
+// scriptModifierPrompts has the script stand in for the trait modifier prompts, each named for its row, its place in
+// the count and the modifiers it asks about, as in "Talent (1 of 2): Fast". One closed with Back keeps what its turn
+// set, as the prompt does, and one closed with Auto Pick All makes its picks and every pick still to come at random.
+func scriptModifierPrompts(t *testing.T, p *pickerScript) {
+	t.Helper()
+	uxtest.SwapForTest(t, &promptForTraitModifiers, func(info *modifierPromptInfo, mods []*gurps.TraitModifier) (changed, canceled bool) {
+		names := make([]string, len(mods))
+		for i, one := range mods {
+			names[i] = one.Name
+		}
+		switch p.take(fmt.Sprintf("%s (%d of %d): %s", info.name, info.step, info.steps, strings.Join(names, ", "))) {
+		case unison.ModalResponseOK:
+			return false, false
+		case autoPickAllResponse:
+			info.random.rest = true
+			return gurps.PickUnresolvedModifierChoices(info.random.intn, mods...), false
+		case backResponse:
+			info.op.run.goBack()
+		default:
+		}
+		return false, true
+	})
+}
+
+// scriptNameablesPrompt has the script stand in for the substitutions prompt, named for each section's title and the
+// keys it asks about, as in "substitutions Talent (@Subject@): Subject". The sections are put in shown for the turns to
+// read and fill in.
+func scriptNameablesPrompt(t *testing.T, p *pickerScript, shown *[]nameablesSection) {
+	t.Helper()
+	uxtest.SwapForTest(t, &promptForNameables, func(op promptOperation, sections []nameablesSection) bool {
+		titles := make([]string, len(sections))
+		for i, section := range sections {
+			keys := slices.Clone(section.VisibleKeys)
+			if keys == nil {
+				keys = slices.Collect(maps.Keys(section.Nameables))
+			}
+			slices.Sort(keys)
+			titles[i] = section.Title + ": " + strings.Join(keys, " ")
+		}
+		*shown = sections
+		switch p.take("substitutions " + strings.Join(titles, "; ")) {
+		case unison.ModalResponseOK:
+			return true
+		case backResponse:
+			op.run.goBack()
+		default:
+		}
+		return false
+	})
+}
+
+// newNamedTraitModifier returns a trait modifier with the name, enabled or not.
+func newNamedTraitModifier(name string, enabled bool) *gurps.TraitModifier {
+	modifier := gurps.NewTraitModifier(nil, nil, false)
+	modifier.Name = name
+	modifier.SetDisabled(!enabled)
+	return modifier
+}
+
+// newTraitWithModifiers returns a trait with the name, holding the modifiers.
+func newTraitWithModifiers(name string, mods ...*gurps.TraitModifier) *gurps.Trait {
+	trait := gurps.NewTrait(nil, nil, false)
+	trait.Name = name
+	trait.AddModifiers(mods...)
+	return trait
+}
+
+// TestBackReturnsToTheModifierPromptBeforeAsLeft verifies that Back in a modifier prompt puts the one before back up as
+// it was left, asking about the same modifiers, a preconfigured row's included, with the answers given showing and its
+// place in the count, and that what was set in the prompt left is set again when that prompt comes up again.
+func TestBackReturnsToTheModifierPromptBeforeAsLeft(t *testing.T) {
+	c := check.New(t)
+	power := newTraitModifierChoiceFor(nil, true, []string{"Low", "High"})
+	power.Name = "Power"
+	low, high := power.Children[0], power.Children[1]
+	plain, fast, extra := newNamedTraitModifier("Plain", true), newNamedTraitModifier("Fast", false),
+		newNamedTraitModifier("Extra", false)
+	blast := newTraitWithModifiers("Blast", plain, power)
+	blast.Preconfigured = true
+	rows := []*gurps.Trait{blast, newTraitWithModifiers("Talent", fast), newTraitWithModifiers("Luck", extra)}
+	script := &pickerScript{c: c}
+	scriptModifierPrompts(t, script)
+	script.turns = []pickerTurn{
+		{"Blast (1 of 3): Power", func() { high.SetDisabled(false) }, unison.ModalResponseOK},
+		{"Talent (2 of 3): Fast", func() { fast.SetDisabled(false) }, backResponse},
+		{"Blast (1 of 3): Power", func() {
+			c.True(high.Enabled(), "the answer given is showing")
+			c.False(fast.Enabled(), "what was set in the prompt left is held back while it isn't up")
+			high.SetDisabled(true)
+			low.SetDisabled(false)
+		}, unison.ModalResponseOK},
+		{
+			"Talent (2 of 3): Fast", func() { c.True(fast.Enabled(), "what was set before Back is set again") },
+			unison.ModalResponseOK,
+		},
+		{"Luck (3 of 3): Extra", nil, unison.ModalResponseOK},
+	}
+	parts := newApplyParts(applyPart[*gurps.Trait]{table: newTestSheetForTemplate(t).Traits.Table, rows: rows})
+	c.True(promptForTransfer(parts, applyOptions{promptForChoices: true}, promptOperation{}))
+	c.Equal(0, len(script.turns), "every prompt expected came up")
+	c.Equal([]string{"Plain", "Low"}, enabledModifierNames(blast))
+	c.True(fast.Enabled())
+	c.False(extra.Enabled())
+}
+
+// TestBackFromModifiersFollowsChangedPicks verifies that Back from the first modifier prompt returns to the last choice
+// dialog, which finds its options in place, and that once a pick is changed there, the modifier prompts that follow and
+// their count are those of the picks as they now stand, and the rows come to what going straight through with the
+// final answers does: the rows placed and their parents, the organizing groups kept and the modifiers enabled, with
+// nothing left on a row no longer picked.
+func TestBackFromModifiersFollowsChangedPicks(t *testing.T) {
+	c := check.New(t)
+	ok, back := unison.ModalResponseOK, backResponse
+	type turns = func(parts *applyParts, n map[string]*gurps.Trait, mods map[string]*gurps.TraitModifier) []pickerTurn
+	for _, run := range []struct {
+		name  string
+		turns turns
+	}{
+		{
+			name: "with Back",
+			turns: func(parts *applyParts, n map[string]*gurps.Trait, mods map[string]*gurps.TraitModifier) []pickerTurn {
+				chosen := func() map[*gurps.Trait]bool { return parts.traits.pickers.chosen }
+				return []pickerTurn{
+					{"Pick One 0", func() { chosen()[n["First"]] = true }, ok},
+					{"First (1 of 2): A", func() { mods["A"].SetDisabled(false) }, back},
+					{"Pick One 0", func() {
+						c.True(chosen()[n["First"]], "the choice dialog is as it was left")
+						chosen()[n["First"]], chosen()[n["Second"]] = false, true
+					}, ok},
+					{"Second (1 of 2): B", func() { mods["B"].SetDisabled(false) }, ok},
+					{"Luck (2 of 2): D", nil, ok},
+				}
+			},
+		},
+		{
+			name: "straight through",
+			turns: func(parts *applyParts, n map[string]*gurps.Trait, mods map[string]*gurps.TraitModifier) []pickerTurn {
+				return []pickerTurn{
+					{"Pick One 0", func() { parts.traits.pickers.chosen[n["Second"]] = true }, ok},
+					{"Second (1 of 2): B", func() { mods["B"].SetDisabled(false) }, ok},
+					{"Luck (2 of 2): D", nil, ok},
+				}
+			},
+		},
+	} {
+		n := make(map[string]*gurps.Trait)
+		mods := make(map[string]*gurps.TraitModifier)
+		option := func(name, modName string) *gurps.Trait {
+			mods[modName] = newNamedTraitModifier(modName, false)
+			n[name] = newTraitWithModifiers(name, mods[modName])
+			return n[name]
+		}
+		group := gurps.NewTrait(nil, nil, true)
+		group.Name = "Group"
+		group.PickSeparately = true
+		group.Children = []*gurps.Trait{option("First", "A"), option("Second", "B")}
+		SetParents(group.Children, group)
+		choice := newChoiceTrait("Pick One")
+		choice.Children = []*gurps.Trait{group, option("Third", "C")}
+		SetParents(choice.Children, choice)
+		parts := newApplyParts(applyPart[*gurps.Trait]{rows: []*gurps.Trait{choice, option("Luck", "D")}})
+		script := &pickerScript{c: c, turns: run.turns(parts, n, mods)}
+		uxtest.SwapForTest(t, &promptForPickers, func(op promptOperation, parts *applyParts, promptChoices bool) bool {
+			parts.startPickers(op, promptChoices)
+			followScript(script, parts.traits.pickers)
+			return processPickers(op, parts, promptChoices)
+		})
+		scriptModifierPrompts(t, script)
+		c.True(promptForTransfer(parts, applyOptions{resolvePickers: true, promptForChoices: true}, promptOperation{}),
+			run.name)
+		c.Equal(0, len(script.turns), "%s: every prompt expected came up", run.name)
+		groups := make([]string, len(parts.traits.groups))
+		for i, one := range parts.traits.groups {
+			groups[i] = one.Name
+		}
+		names := []string{"First", "Second", "Third", "Luck"}
+		enabled := make([]string, 0, len(names))
+		for _, name := range names {
+			enabled = append(enabled, name+"["+strings.Join(enabledModifierNames(n[name]), " ")+"]")
+		}
+		c.Equal("Group[Second] Luck; groups Group; enabled First[] Second[B] Third[] Luck[]",
+			fmt.Sprintf("%s; groups %s; enabled %s", rowTree(parts.traits.rows), strings.Join(groups, " "),
+				strings.Join(enabled, " ")), run.name)
+		c.True(parentsHold(parts.traits.rows, nil), "%s: each row's parent is the row it is in", run.name)
+	}
+}
+
+// TestBackTakesBackRandomModifierAnswers verifies that Back from a modifier prompt that followed one closed with Auto
+// Pick All returns to that one with its own random picks showing, and takes back both the picks made at random in
+// place of the prompts between them, and the picks still to come being made at random, putting those prompts back in
+// the count.
+func TestBackTakesBackRandomModifierAnswers(t *testing.T) {
+	c := check.New(t)
+	choices := func(name, first, second string) (choice, firstOption, secondOption *gurps.TraitModifier) {
+		choice = newTraitModifierChoiceFor(nil, true, []string{first, second})
+		choice.Name = name
+		return choice, choice.Children[0], choice.Children[1]
+	}
+	power, low, high := choices("Power", "Low", "High")
+	reach, near, far := choices("Reach", "Near", "Far")
+	blast, beam := newTraitWithModifiers("Blast", power), newTraitWithModifiers("Beam", reach)
+	rows := []*gurps.Trait{blast, beam, newTraitWithModifiers("Luck", newNamedTraitModifier("Extra", false))}
+	parts := newApplyParts(applyPart[*gurps.Trait]{table: newTestSheetForTemplate(t).Traits.Table, rows: rows})
+	parts.random.rnd = firstPick{}
+	script := &pickerScript{c: c}
+	scriptModifierPrompts(t, script)
+	script.turns = []pickerTurn{
+		{"Blast (1 of 3): Power", nil, autoPickAllResponse},
+		{"Luck (2 of 2): Extra", func() { c.True(near.Enabled(), "Beam was answered at random") }, backResponse},
+		{"Blast (1 of 3): Power", func() {
+			c.True(low.Enabled(), "the pick Auto Pick All made is showing")
+			c.False(parts.random.rest, "the picks still to come are no longer made at random")
+			c.False(near.Enabled(), "the pick made at random since is taken back")
+			low.SetDisabled(true)
+			high.SetDisabled(false)
+		}, unison.ModalResponseOK},
+		{"Beam (2 of 3): Reach", func() { far.SetDisabled(false) }, unison.ModalResponseOK},
+		{"Luck (3 of 3): Extra", nil, unison.ModalResponseOK},
+	}
+	c.True(promptForTransfer(parts, applyOptions{promptForChoices: true}, promptOperation{}))
+	c.Equal(0, len(script.turns), "every prompt expected came up")
+	c.Equal([]string{"High"}, enabledModifierNames(blast))
+	c.Equal([]string{"Far"}, enabledModifierNames(beam))
+	c.False(parts.traits.asked[beam], "Beam was answered by the user")
+}
+
+// TestBackReturnsToTheSubstitutionsPromptBeforeAsLeft verifies that Back in a substitutions prompt puts the one before
+// back up as it was left, with the same fields, a preconfigured row's included and one left «not set» too, holding
+// what was entered, and that what was entered in the prompt left is there again when that prompt comes up again.
+func TestBackReturnsToTheSubstitutionsPromptBeforeAsLeft(t *testing.T) {
+	c := check.New(t)
+	talent := gurps.NewTrait(nil, nil, false)
+	talent.Name = "Talent (@Subject@)"
+	enemy := gurps.NewTrait(nil, nil, false)
+	enemy.Name = "Enemy (@Who@, @Where@)"
+	enemy.Preconfigured = true
+	enemy.Replacements = map[string]string{"Where": "Home"}
+	luck := gurps.NewTrait(nil, nil, false)
+	luck.Name = "Luck (@Kind@)"
+	luck.Replacements = map[string]string{"Kind": "Good"}
+	sword := gurps.NewEquipment(nil, nil, false)
+	sword.Name = "Sword of @Name@"
+	parts := newApplyParts(applyPart[*gurps.Trait]{rows: []*gurps.Trait{talent, enemy, luck}})
+	parts.equipment = applyPart[*gurps.Equipment]{rows: []*gurps.Equipment{sword}}
+	var shown []nameablesSection
+	script := &pickerScript{c: c}
+	scriptNameablesPrompt(t, script, &shown)
+	traits := "substitutions Talent (@Subject@): Subject; Enemy (@Who@, Home): Who; Luck (Good): Kind"
+	script.turns = []pickerTurn{
+		{traits, func() {
+			shown[0].Nameables["Subject"], shown[1].Nameables["Who"] = "Math", "Orcs"
+			// As setting the field to «not set» does.
+			delete(shown[2].Nameables, "Kind")
+		}, unison.ModalResponseOK},
+		{"substitutions Sword of @Name@: Name", func() { shown[0].Nameables["Name"] = "Doom" }, backResponse},
+		{traits, func() {
+			c.Equal("Math", shown[0].Nameables["Subject"], "what was entered is showing")
+			c.Equal("Orcs", shown[1].Nameables["Who"], "for the preconfigured row too")
+			c.Equal(nameable.Unset, shown[2].Nameables["Kind"], "a field left «not set» is still not set")
+			shown[0].Nameables["Subject"] = "Art"
+		}, unison.ModalResponseOK},
+		{"substitutions Sword of @Name@: Name", func() {
+			c.Equal("Doom", shown[0].Nameables["Name"], "what was entered before Back is there again")
+		}, unison.ModalResponseOK},
+	}
+	c.True(promptForTransfer(parts, applyOptions{promptForChoices: true}, promptOperation{}))
+	c.Equal(0, len(script.turns), "every prompt expected came up")
+	c.Equal(map[string]string{"Subject": "Art"}, talent.Replacements)
+	c.Equal(map[string]string{"Where": "Home", "Who": "Orcs"}, enemy.Replacements)
+	c.Nil(luck.Replacements)
+	c.Equal(map[string]string{"Name": "Doom"}, sword.Replacements)
+}
+
+// TestBackToAModifierPromptChangesTheSubstitutionsAsked verifies that once Back has led from the substitutions prompts
+// to a modifier prompt and a modifier is turned off there, the substitutions prompt that follows asks only about what
+// the modifiers now in use need, keeping what was entered for the fields it still has, and that the rows come to what
+// going straight through with the final answers does, with no answer left for the modifier turned off.
+func TestBackToAModifierPromptChangesTheSubstitutionsAsked(t *testing.T) {
+	c := check.New(t)
+	ok, back := unison.ModalResponseOK, backResponse
+	type turns = func(focus *gurps.TraitModifier, shown *[]nameablesSection) []pickerTurn
+	set := func(shown *[]nameablesSection, values ...string) func() {
+		return func() {
+			for i := 0; i < len(values); i += 2 {
+				(*shown)[0].Nameables[values[i]] = values[i+1]
+			}
+		}
+	}
+	for _, run := range []struct {
+		name  string
+		turns turns
+	}{
+		{
+			name: "with Back",
+			turns: func(focus *gurps.TraitModifier, shown *[]nameablesSection) []pickerTurn {
+				return []pickerTurn{
+					{"Talent (@Subject@) (1 of 1): Focus (@Focus@)", func() { focus.SetDisabled(false) }, ok},
+					{"substitutions Talent (@Subject@): Focus Subject", set(shown, "Subject", "Math", "Focus", "Fire"), ok},
+					{"substitutions Sword of @Name@: Name", nil, back},
+					{"substitutions Talent (@Subject@): Focus Subject", nil, back},
+					{"Talent (@Subject@) (1 of 1): Focus (@Focus@)", func() { focus.SetDisabled(true) }, ok},
+					{"substitutions Talent (@Subject@): Subject", func() {
+						c.Equal("Math", (*shown)[0].Nameables["Subject"], "what was entered for a field still asked is kept")
+					}, ok},
+					{"substitutions Sword of @Name@: Name", set(shown, "Name", "Doom"), ok},
+				}
+			},
+		},
+		{
+			name: "straight through",
+			turns: func(_ *gurps.TraitModifier, shown *[]nameablesSection) []pickerTurn {
+				return []pickerTurn{
+					{"Talent (@Subject@) (1 of 1): Focus (@Focus@)", nil, ok},
+					{"substitutions Talent (@Subject@): Subject", set(shown, "Subject", "Math"), ok},
+					{"substitutions Sword of @Name@: Name", set(shown, "Name", "Doom"), ok},
+				}
+			},
+		},
+	} {
+		focus := newNamedTraitModifier("Focus (@Focus@)", false)
+		talent := newTraitWithModifiers("Talent (@Subject@)", focus)
+		sword := gurps.NewEquipment(nil, nil, false)
+		sword.Name = "Sword of @Name@"
+		parts := newApplyParts(applyPart[*gurps.Trait]{rows: []*gurps.Trait{talent}})
+		parts.equipment = applyPart[*gurps.Equipment]{rows: []*gurps.Equipment{sword}}
+		var shown []nameablesSection
+		script := &pickerScript{c: c, turns: run.turns(focus, &shown)}
+		scriptModifierPrompts(t, script)
+		scriptNameablesPrompt(t, script, &shown)
+		c.True(promptForTransfer(parts, applyOptions{promptForChoices: true}, promptOperation{}), run.name)
+		c.Equal(0, len(script.turns), "%s: every prompt expected came up", run.name)
+		c.False(focus.Enabled(), run.name)
+		c.Equal(map[string]string{"Subject": "Math"}, talent.Replacements, run.name)
+		c.Equal(map[string]string{"Name": "Doom"}, sword.Replacements, run.name)
+	}
 }

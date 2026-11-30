@@ -39,12 +39,26 @@ import (
 // promptForPickers is a variable so that tests can stand in for its dialogs.
 var promptForPickers = processPickers
 
-// processPickers presents the template picker dialog for each row of the parts that has one, replacing the rows with
-// the resulting choices. It returns false if the user canceled one of them, in which case the parts must be discarded.
-// The operation describes what the dialogs are part of and may be empty (see newOperationLabel). promptChoices says
-// whether the modifier prompt follows, so the rows are costed as it will see them.
+// processPickers presents the template picker dialog for each row of the parts that has one still to be answered, part
+// by part, then replaces the rows with the resulting choices. It returns false if the user canceled one of them, in
+// which case the parts must be discarded, or closed it with Back, which the operation's run (see promptRun) answers by
+// taking back the dialog before, even one of an earlier part, and calling this again to put it up. Back to the last
+// dialog from a later prompt of the run puts the rows back as they were first. The operation describes what the
+// dialogs are part of and may be empty (see newOperationLabel). promptChoices says whether the modifier prompt follows,
+// so the rows are costed as it will see them.
 func processPickers(op promptOperation, parts *applyParts, promptChoices bool) bool {
-	return parts.all(func(part applyPartOps) bool { return part.resolvePickers(op, promptChoices, &parts.random) })
+	parts.startPickers(op, promptChoices)
+	if !parts.all(applyPartOps.askPickers) {
+		return false
+	}
+	var undo []func()
+	parts.each(func(part applyPartOps) { undo = append(undo, part.finishPickers()) })
+	op.run.undoWithLast(func() {
+		for _, one := range undo {
+			one()
+		}
+	})
+	return true
 }
 
 // showPicker puts up the dialog for the choice container, returning how it was closed. The boxes checked in it are
@@ -197,10 +211,18 @@ func (s *pickerSession[T]) newPickerDialog(row T, depth int) (dialog *unison.Dia
 		{Title: i18n.Text("Override"), ResponseCode: unison.ModalResponseUserBase},
 		unison.NewOKButtonInfo(),
 	}
-	if depth > 0 {
+	// One stacked on another has nothing before it to go back to, as it is part of the one below it.
+	back := depth == 0 && s.op.run.canGoBack()
+	switch {
+	case depth > 0:
 		buttons = slices.Insert(buttons, 0, &unison.DialogButtonInfo{
 			Title:        i18n.Text("Clear Selections"),
 			ResponseCode: unison.ModalResponseUserBase + 1,
+		})
+	case back:
+		buttons = slices.Insert(buttons, 0, &unison.DialogButtonInfo{
+			Title:        i18n.Text("Back"),
+			ResponseCode: backResponse,
 		})
 	}
 	// A picker stacked on another is only one of the picks that one is waiting on, so it doesn't offer to make the rest.
@@ -223,6 +245,9 @@ func (s *pickerSession[T]) newPickerDialog(row T, depth int) (dialog *unison.Dia
 	})
 	overrideTip := i18n.Text("Accept the checked options whether or not they satisfy the choice, leaving any choices still to be made below them for when the template is applied")
 	dialog.Button(unison.ModalResponseUserBase).Tooltip = newWrappedTooltip(overrideTip)
+	if back {
+		dialog.Button(backResponse).Tooltip = newWrappedTooltip(i18n.Text("Return to the previous choice to change it, keeping what is checked here in case this choice comes up again"))
+	}
 	if depth > 0 {
 		// Clearing leaves the dialog up.
 		dialog.Button(unison.ModalResponseUserBase + 1).ClickCallback = func() {

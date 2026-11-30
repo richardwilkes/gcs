@@ -294,7 +294,7 @@ func TestProcessNameablesAsksAPreconfiguredRowOnlyWhatItLacks(t *testing.T) {
 		visible = visibleKeys
 		return true
 	}))
-	c.True(processNameables(promptOperation{}, []*gurps.Trait{sword, shield}))
+	c.True(processNameables(promptOperation{}, []*gurps.Trait{sword, shield}, &nameableAnswers[*gurps.Trait]{}))
 	c.Equal([]string{"@Color@ Iron Sword"}, headings, "a row with every key settled is left out")
 	c.Equal([][]string{{"Color"}}, visible, "only the key with no replacement is asked about")
 }
@@ -636,4 +636,41 @@ func TestNameableFieldSuggestsOptions(t *testing.T) {
 	value, set = material()
 	c.True(set)
 	c.Equal("", value, "clearing the field leaves the empty substitution the marker allows")
+}
+
+// A substitutions prompt of a run offers Back once a prompt of the run before it was answered, and Back closes it
+// unanswered, telling the run. One outside a run, such as an editor's, never offers it.
+func TestSubstitutionsPromptOffersBackOnlyWithAPromptOfItsRunBefore(t *testing.T) {
+	c := check.New(t)
+	screen, wnd := uxtest.StartHeadlessWorkspace(t, c)
+	answered := &promptRun{}
+	answered.answered(func() {})
+	for _, one := range []struct {
+		name string
+		run  *promptRun
+		back bool
+	}{
+		{name: "after a prompt of the run", run: answered, back: true},
+		{name: "first of the run", run: &promptRun{}},
+		{name: "outside a run"},
+	} {
+		sections := []nameablesSection{{Title: "Talent", Nameables: map[string]string{"Subject": nameable.Unset}}}
+		done, accepted := false, true
+		c.True(screen.Post(func() {
+			accepted = showNameablesDialog(promptOperation{run: one.run}, sections)
+			done = true
+		}))
+		screen.Sync()
+		dialogWnd, dialog := modalDialog(t, screen, wnd)
+		var back *unison.Button
+		screen.Do(func() { back = buttonWithTitle(dialogWnd.Content(), "Back") })
+		c.Equal(one.back, back != nil, one.name)
+		if back != nil {
+			screen.Click(screen.PanelCenter(back))
+			c.True(!accepted && one.run.wentBack(), "%s: it went back", one.name)
+		} else {
+			screen.Click(screen.PanelCenter(dialogButton(t, screen, dialog, unison.ModalResponseCancel)))
+		}
+		c.True(done, "%s: the prompt has returned", one.name)
+	}
 }
