@@ -23,7 +23,7 @@ type scriptDice struct{}
 // receives here lands on the same limit everywhere.
 func (d scriptDice) From(count, sides, modifier, multiplier *float64) string {
 	var result dice.Dice
-	// Account for the dice(sides) shorthand
+	// Account for the dice.from(sides) shorthand
 	if count != nil && sides == nil && modifier == nil && multiplier == nil {
 		sides = count
 		count = nil
@@ -46,6 +46,11 @@ func (d scriptDice) From(count, sides, modifier, multiplier *float64) string {
 		result.Multiplier = 1
 	}
 	return Roller.Format(result)
+}
+
+// FromSpec returns the dice specification in its standard form, optionally applying the Modifying Dice + Adds rule.
+func (d scriptDice) FromSpec(diceSpec string, extraDiceFromModifiers bool) string {
+	return FormatDice(Roller.Parse(diceSpec), extraDiceFromModifiers)
 }
 
 func (d scriptDice) Add(left, right string) (string, error) {

@@ -65,7 +65,7 @@ func TestScriptDiceFromIsArchitectureIndependent(t *testing.T) {
 		{expr: "dice.from(-1e300, 6, 0, 1)", want: Roller.Format(diceOf(0, 6, 0, 1))},
 		{expr: "dice.from(2, 6, -1e300, 1)", want: Roller.Format(diceOf(2, 6, -cfg.MaxModifier, 1))},
 
-		// Ordinary values, and the dice(sides) shorthand, are untouched, and no sides at all yields no dice.
+		// Ordinary values, and the dice.from(sides) shorthand, are untouched, and no sides at all yields no dice.
 		{expr: "dice.from(3, 6, 2, 1)", want: Roller.Format(diceOf(3, 6, 2, 1))},
 		{expr: "dice.from(6)", want: Roller.Format(diceOf(1, 6, 0, 1))},
 		{expr: "dice.from(3, 6)", want: Roller.Format(diceOf(3, 6, 0, 1))},
@@ -74,6 +74,23 @@ func TestScriptDiceFromIsArchitectureIndependent(t *testing.T) {
 		var v string
 		var err error
 		c.NotPanics(func() { v, err = runScript(0, tc.expr) }, "expr %q", tc.expr)
+		c.NoError(err, "expr %q", tc.expr)
+		c.Equal(tc.want, v, "expr %q", tc.expr)
+	}
+}
+
+// dice.fromSpec normalizes a specification, converting modifiers into extra dice only when asked to.
+func TestScriptDiceFromSpec(t *testing.T) {
+	c := check.New(t)
+	GlobalSettings() // Initializes the rollers; without it, neither one converts modifiers into dice.
+	for _, tc := range []struct {
+		expr string
+		want string
+	}{
+		{expr: `dice.fromSpec("1D6+7 cut")`, want: Roller.Format(diceOf(1, 6, 7, 1))},
+		{expr: `dice.fromSpec("1d6+7", true)`, want: Roller.Format(diceOf(3, 6, 0, 1))},
+	} {
+		v, err := runScript(0, tc.expr)
 		c.NoError(err, "expr %q", tc.expr)
 		c.Equal(tc.want, v, "expr %q", tc.expr)
 	}
