@@ -45,10 +45,7 @@ func newScriptAttribute(r *goja.Runtime, attr *Attribute) *goja.Object {
 	}
 	m["name"] = func() goja.Value {
 		if def := attr.AttributeDef(); def != nil {
-			if def.Name == "" {
-				return r.ToValue(def.FullName)
-			}
-			return r.ToValue(def.Name)
+			return r.ToValue(def.ResolveName())
 		}
 		return goja.Undefined()
 	}

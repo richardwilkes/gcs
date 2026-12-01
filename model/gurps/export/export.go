@@ -725,7 +725,7 @@ func export(entity *gurps.Entity, tmpl exporter, exportPath string) (err error) 
 func newExportedAttribute(def *gurps.AttributeDef, attr *gurps.Attribute) *exportedAttribute {
 	return &exportedAttribute{
 		ID:           def.DefID,
-		Name:         def.Name,
+		Name:         def.ResolveName(),
 		FullName:     def.ResolveFullName(),
 		CombinedName: def.CombinedName(),
 		Value:        attr.Maximum(),

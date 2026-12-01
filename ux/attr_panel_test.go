@@ -643,6 +643,37 @@ func TestAttrPanelPoolRowFollowsItsDirection(t *testing.T) {
 	}
 }
 
+// TestAttrPanelNamesNamelessAttributeByID verifies that an attribute with neither a short nor a full name is labeled
+// with its ID, that a point pool with only a full name is labeled with it rather than left to say it in a tooltip, and
+// that a separator without a name stays a plain line.
+func TestAttrPanelNamesNamelessAttributeByID(t *testing.T) {
+	c := check.New(t)
+	e := gurps.NewEntity()
+	for _, def := range []*gurps.AttributeDef{
+		{DefID: "sep", Type: attribute.PrimarySeparator},
+		{DefID: "bare", Type: attribute.Integer, Placement: attribute.Primary, Base: "10"},
+		{DefID: "barepool", Type: attribute.Pool, Base: "10"},
+		{DefID: "sanity", Type: attribute.Pool, FullName: "Sanity", Base: "10"},
+	} {
+		def.Order = len(e.SheetSettings.Attributes.Set)
+		e.SheetSettings.Attributes.Set[def.DefID] = def
+		if !def.IsSeparator() {
+			e.Attributes.Set[def.DefID] = gurps.NewAttribute(e, def.DefID, def.Order)
+		}
+	}
+	e.Recalculate()
+
+	primary := NewPrimaryAttrPanel(e, NewTargetMgr(unison.NewPanel()))
+	c.Equal("bare", primary.nameLabels["bare"].String())
+	c.Equal(1, len(uxtest.PanelsOfType[*unison.Separator](primary.AsPanel())),
+		"a separator without a name is a line, not a title")
+
+	pools := NewPointPoolsPanel(e, NewTargetMgr(unison.NewPanel()))
+	c.Equal("barepool", pools.nameLabels["barepool"].String())
+	c.Equal("Sanity", pools.nameLabels["sanity"].String())
+	c.Nil(pools.nameLabels["sanity"].Tooltip, "the full name the label shows is not repeated in its tooltip")
+}
+
 // TestAttrPanelSeparatorShowsAndHidesItsSection verifies that a click on a separator's button hides the attributes that
 // follow it, which start out shown, and that another click shows them again.
 func TestAttrPanelSeparatorShowsAndHidesItsSection(t *testing.T) {

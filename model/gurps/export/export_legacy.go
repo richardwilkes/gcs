@@ -53,11 +53,22 @@ var attributeKeySuffixes = []struct {
 	suffix string
 	value  func(attr *gurps.Attribute, def *gurps.AttributeDef) string
 }{
-	{suffix: "_full_name", value: func(_ *gurps.Attribute, def *gurps.AttributeDef) string { return def.ResolveFullName() }},
-	{suffix: "_combined_name", value: func(_ *gurps.Attribute, def *gurps.AttributeDef) string { return def.CombinedName() }},
-	{suffix: "_name", value: func(_ *gurps.Attribute, def *gurps.AttributeDef) string { return def.Name }},
+	{suffix: "_full_name", value: attributeName((*gurps.AttributeDef).ResolveFullName)},
+	{suffix: "_combined_name", value: attributeName((*gurps.AttributeDef).CombinedName)},
+	{suffix: "_name", value: attributeName((*gurps.AttributeDef).ResolveName)},
 	{suffix: "_points", value: func(attr *gurps.Attribute, _ *gurps.AttributeDef) string { return attr.PointCost().String() }},
 	{suffix: "_current", value: func(attr *gurps.Attribute, _ *gurps.AttributeDef) string { return attr.Current().String() }},
+}
+
+// attributeName returns an attributeKeySuffixes value giving what name returns for the definition, or nothing for a
+// separator with neither name, which the sheet draws as a plain line rather than titling it with its ID.
+func attributeName(name func(*gurps.AttributeDef) string) func(*gurps.Attribute, *gurps.AttributeDef) string {
+	return func(_ *gurps.Attribute, def *gurps.AttributeDef) string {
+		if def.IsSeparator() && def.Name == "" && def.FullName == "" {
+			return ""
+		}
+		return name(def)
+	}
 }
 
 type legacyExporter struct {
@@ -1145,7 +1156,7 @@ func (ex *legacyExporter) processAttributeKey(key string, def *gurps.AttributeDe
 	case idExportKey:
 		ex.writeEncodedText(def.DefID)
 	case nameExportKey:
-		ex.writeEncodedText(def.Name)
+		ex.writeEncodedText(def.ResolveName())
 	case "FULL_NAME":
 		ex.writeEncodedText(def.ResolveFullName())
 	case "COMBINED_NAME":

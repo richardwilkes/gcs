@@ -222,6 +222,28 @@ func TestLegacyExportAttributeNameSuffixes(t *testing.T) {
 	}
 	e.Attributes.Set["hit_full"] = gurps.NewAttribute(e, "hit_full", len(e.Attributes.Set))
 	c.Equal("Hit Full|3", runLegacyExport(t, c, e, "@HIT_FULL_NAME|@HIT_FULL_CURRENT"))
+
+	// An attribute with neither name goes by its ID, in the attribute loops too.
+	e.SheetSettings.Attributes.Set["bare"] = &gurps.AttributeDef{
+		DefID:     "bare",
+		Type:      attribute.Integer,
+		Placement: attribute.Primary,
+		Base:      "3",
+		Order:     len(e.SheetSettings.Attributes.Set),
+	}
+	e.Attributes.Set["bare"] = gurps.NewAttribute(e, "bare", len(e.Attributes.Set))
+	c.Equal("bare|bare|bare", runLegacyExport(t, c, e, "@BARE_NAME|@BARE_FULL_NAME|@BARE_COMBINED_NAME"))
+	c.Equal("<ST><DX><IQ><HT><Hit Full><bare>", runLegacyExport(t, c, e,
+		"@PRIMARY_ATTRIBUTE_LOOP_START<@NAME>@PRIMARY_ATTRIBUTE_LOOP_END"))
+
+	// A separator with neither name is a plain line on the sheet, so it does not go by its ID.
+	e.SheetSettings.Attributes.Set["sep"] = &gurps.AttributeDef{
+		DefID: "sep",
+		Type:  attribute.PrimarySeparator,
+		Order: len(e.SheetSettings.Attributes.Set),
+	}
+	e.Attributes.Set["sep"] = gurps.NewAttribute(e, "sep", len(e.Attributes.Set))
+	c.Equal("||", runLegacyExport(t, c, e, "@SEP_NAME|@SEP_FULL_NAME|@SEP_COMBINED_NAME"))
 }
 
 func newTestWeapon(owner gurps.WeaponOwner, melee bool, usage string) *gurps.Weapon {

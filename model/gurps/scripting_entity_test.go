@@ -43,13 +43,16 @@ func TestScriptEntityWealth(t *testing.T) {
 }
 
 // TestScriptEntityExistsAndMissingAttribute verifies that a script can tell whether it has an entity, and that
-// entity.attribute answers undefined for an attribute the entity does not have.
+// entity.attribute answers undefined for an attribute the entity does not have, and for an empty or missing name, which
+// must not match an attribute without a full name.
 func TestScriptEntityExistsAndMissingAttribute(t *testing.T) {
 	c := check.New(t)
 	c.Equal("false", ResolveScript(nil, ScriptSelfProvider{}, "entity.exists"))
 	e := NewEntity()
 	c.Equal("true", ResolveScript(e, ScriptSelfProvider{}, "entity.exists"))
 	c.Equal("undefined", ResolveScript(e, ScriptSelfProvider{}, `typeof entity.attribute("nope")`))
+	c.Equal("undefined", ResolveScript(e, ScriptSelfProvider{}, `typeof entity.attribute("")`))
+	c.Equal("undefined", ResolveScript(e, ScriptSelfProvider{}, `typeof entity.attribute()`))
 	c.Equal("object", ResolveScript(e, ScriptSelfProvider{}, `typeof entity.attribute("st")`))
 }
 

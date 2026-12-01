@@ -1065,7 +1065,7 @@ func TestScriptAttributeMaximumAndCurrent(t *testing.T) {
 }
 
 // TestScriptSeparatorsAreNotAttributes verifies that a script has no $ binding for a separator in the attribute list,
-// which only lays out the sheet, and does not find one among entity.attributes.
+// which only lays out the sheet, and finds one neither among entity.attributes nor by its ID with entity.attribute.
 func TestScriptSeparatorsAreNotAttributes(t *testing.T) {
 	c := check.New(t)
 	e := NewEntity()
@@ -1076,6 +1076,7 @@ func TestScriptSeparatorsAreNotAttributes(t *testing.T) {
 	c.Equal("object", ResolveScript(e, ScriptSelfProvider{}, "typeof $st"))
 	c.Equal("false", ResolveScript(e, ScriptSelfProvider{}, `entity.attributes.some(a => a.id === "sep")`))
 	c.Equal("true", ResolveScript(e, ScriptSelfProvider{}, `entity.attributes.some(a => a.id === "st")`))
+	c.Equal("undefined", ResolveScript(e, ScriptSelfProvider{}, `typeof entity.attribute("sep")`))
 }
 
 // findActiveModifier on both traits and equipment ignores the case of and surrounding whitespace in the name, as the

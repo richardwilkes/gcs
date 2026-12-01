@@ -99,10 +99,12 @@ func (a *Attributes) Hash(h hash.Hash) {
 	hashList(h, a.List())
 }
 
-// Find resolves the given ID or name to an Attribute, or nil if not found.
+// Find resolves the given ID or name to an Attribute other than a separator, or nil if not found.
 func (a *Attributes) Find(idOrName string) *Attribute {
 	if attr, ok := a.Set[idOrName]; ok {
-		return attr
+		if def := attr.AttributeDef(); def == nil || !def.IsSeparator() {
+			return attr
+		}
 	}
 	list := a.List()
 	for _, one := range list {

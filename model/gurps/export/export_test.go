@@ -371,6 +371,24 @@ func TestExportAttributeKinds(t *testing.T) {
 		"{{range .Attributes.Pools}}<{{.ID}}:{{.Current}}/{{.Maximum}}>{{end}}"))
 }
 
+// TestExportAttributeNames verifies the names the template export gives an attribute, and that one with neither a short
+// nor a full name goes by its ID in all of them.
+func TestExportAttributeNames(t *testing.T) {
+	c := check.New(t)
+	entity := gurps.NewEntity()
+	entity.SheetSettings.Attributes.Set["bare"] = &gurps.AttributeDef{
+		DefID:     "bare",
+		Type:      attribute.Integer,
+		Placement: attribute.Primary,
+		Base:      "3",
+		Order:     len(entity.SheetSettings.Attributes.Set),
+	}
+	entity.Attributes.Set["bare"] = gurps.NewAttribute(entity, "bare", len(entity.Attributes.Set))
+	c.Equal("ST|Strength|Strength (ST)\nbare|bare|bare\n", runTemplateExport(t, c, entity, "GCS Text Template v1\n"+
+		"{{define \"names\"}}{{.Name}}|{{.FullName}}|{{.CombinedName}}\n{{end}}"+
+		"{{template \"names\" .Attributes.PrimaryByID.st}}{{template \"names\" .Attributes.PrimaryByID.bare}}"))
+}
+
 // TestExportPoolDirection verifies that the template export tells a pool that counts up from one that counts down, so
 // that a template can word each as the sheet does.
 func TestExportPoolDirection(t *testing.T) {

@@ -88,7 +88,7 @@ func AttributeChoicesFor(defs *AttributeDefs, prefix string, flags AttributeFlag
 		case MoveID:
 			addedMove = true
 		}
-		choices = append(choices, &AttributeChoice{Key: def.DefID, Title: prefix + def.nameOrID()})
+		choices = append(choices, &AttributeChoice{Key: def.DefID, Title: prefix + def.ResolveName()})
 	}
 	if flags&SizeFlag != 0 {
 		choices = append(choices, &AttributeChoice{Key: SizeModifierID, Title: prefix + i18n.Text("Size Modifier")})

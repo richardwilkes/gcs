@@ -2659,10 +2659,10 @@ func (e *Entity) ResolveAttributeDef(attrID string) *AttributeDef {
 }
 
 // ResolveAttributeName resolves the given attribute ID to its name, or to its full name or ID when it has none (see
-// AttributeDef.nameOrID), or <unknown>.
+// AttributeDef.ResolveName), or <unknown>.
 func (e *Entity) ResolveAttributeName(attrID string) string {
 	if def := e.ResolveAttributeDef(attrID); def != nil {
-		return def.nameOrID()
+		return def.ResolveName()
 	}
 	return i18n.Text("<unknown>")
 }

@@ -129,35 +129,30 @@ func (a *AttributeDef) SetID(value string) {
 	a.DefID = SanitizeID(value, false, ReservedIDsForNew...)
 }
 
-// nameOrID returns the name, or while that is empty, as it is for a definition just added in the attribute settings,
+// ResolveName returns the name, or while that is empty, as it is for a definition just added in the attribute settings,
 // the full name, or while both are, the ID, so that what names the attribute is never empty.
-func (a *AttributeDef) nameOrID() string {
+func (a *AttributeDef) ResolveName() string {
 	return cmp.Or(a.Name, a.FullName, a.DefID)
 }
 
-// ResolveFullName returns the full name, using the short name if full name is empty.
+// ResolveFullName returns the full name, or while that is empty, the name, or while both are, the ID.
 func (a *AttributeDef) ResolveFullName() string {
-	if a.FullName == "" {
-		return a.Name
-	}
-	return a.FullName
+	return cmp.Or(a.FullName, a.Name, a.DefID)
 }
 
-// CombinedName returns the combined FullName and Name, as appropriate.
+// CombinedName returns the full name followed by the name in parentheses, or what ResolveFullName does when either is
+// empty or they are the same.
 func (a *AttributeDef) CombinedName() string {
-	if a.FullName == "" {
-		return a.Name
-	}
-	if a.Name == "" || a.Name == a.FullName {
-		return a.FullName
+	if a.Name == "" || a.FullName == "" || a.Name == a.FullName {
+		return a.ResolveFullName()
 	}
 	return a.FullName + " (" + a.Name + ")"
 }
 
 // String implements fmt.Stringer, naming the attribute as tooltips name the pool whose threshold a bonus comes from;
-// see nameOrID.
+// see ResolveName.
 func (a *AttributeDef) String() string {
-	return a.nameOrID()
+	return a.ResolveName()
 }
 
 // IsSeparator returns true if this is actually just a separator.

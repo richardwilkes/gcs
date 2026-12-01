@@ -128,7 +128,7 @@ func (p *AttributePrereq) Describe(entity *Entity, _ map[string]string, em func(
 // attributeTitle returns the title the attribute choices give key, or key itself when it isn't one of them.
 func attributeTitle(entity *Entity, key string) string {
 	if def := AttributeDefsFor(entity).Set[key]; def != nil {
-		return def.nameOrID()
+		return def.ResolveName()
 	}
 	switch key {
 	case SizeModifierID:

@@ -29,10 +29,10 @@ type AttributeDefs struct {
 }
 
 // ResolveAttributeName returns the name of the attribute, or its full name or ID when it has none (see
-// AttributeDef.nameOrID), or the ID when it is not defined.
+// AttributeDef.ResolveName), or the ID when it is not defined.
 func ResolveAttributeName(entity *Entity, attribute string) string {
 	if def := AttributeDefsFor(entity).Set[attribute]; def != nil {
-		return def.nameOrID()
+		return def.ResolveName()
 	}
 	return attribute
 }

@@ -184,7 +184,11 @@ func (a *AttrPanel) rebuild(attrs *gurps.AttributeDefs) {
 				if open = def.IsOpen(a.entity, currentSepCount); open {
 					rotation = 90
 				}
-				title := def.CombinedName()
+				// A separator without a name is a plain line, not one titled with its ID.
+				var title string
+				if def.Name != "" || def.FullName != "" {
+					title = def.CombinedName()
+				}
 				button := unison.NewButton()
 				tabStopForReading(button)
 				button.SetLayoutData(&unison.FlexLayoutData{
@@ -308,7 +312,7 @@ func (a *AttrPanel) rebuild(attrs *gurps.AttributeDefs) {
 					a.AddChild(maximumField)
 					a.valueFields[def.ID()] = maximumField
 
-					name := NewPageLabel(def.Name)
+					name := NewPageLabel(def.ResolveName())
 					a.AddChild(name)
 					a.nameLabels[def.ID()] = name
 					a.updateBonusTooltips(def.ID(), attr)
@@ -553,7 +557,7 @@ func (a *AttrPanel) Sync() {
 
 // updateBonusTooltips sets the tooltip on both the name label and the value field of an attribute's row, listing the
 // sources of the bonuses currently affecting it. Point pool labels show only the abbreviated name, so their full name
-// leads the tooltip.
+// leads the tooltip unless it is what the label shows.
 func (a *AttrPanel) updateBonusTooltips(id string, attr *gurps.Attribute) {
 	text := a.bonusTooltipText(attr)
 	if label, ok := a.nameLabels[id]; ok {
@@ -570,7 +574,7 @@ func (a *AttrPanel) updateBonusTooltips(id string, attr *gurps.Attribute) {
 func (a *AttrPanel) bonusTooltipText(attr *gurps.Attribute) string {
 	var parts []string
 	if a.kind == gurps.PoolAttrKind {
-		if def := attr.AttributeDef(); def != nil && def.FullName != "" {
+		if def := attr.AttributeDef(); def != nil && def.FullName != "" && def.FullName != def.ResolveName() {
 			parts = append(parts, def.FullName)
 		}
 	} else if from := adjustedFrom(attr); from != "" {

@@ -216,10 +216,11 @@ func (a *Attribute) BonusTooltip() string {
 	return IncludesModifiersFrom() + ":" + buffer.String()
 }
 
-// NameMatches checks if the name matches this Attribute's name or full name. Case is ignored.
+// NameMatches checks if the name matches this Attribute's name or full name. Case is ignored. An empty name matches
+// nothing.
 func (a *Attribute) NameMatches(name string) bool {
 	def := a.AttributeDef()
-	if def == nil || def.IsSeparator() {
+	if name == "" || def == nil || def.IsSeparator() {
 		return false
 	}
 	return strings.EqualFold(def.Name, name) || strings.EqualFold(def.FullName, name)

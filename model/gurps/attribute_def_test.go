@@ -198,6 +198,10 @@ func TestNamelessAttributeNamedByFullNameOrID(t *testing.T) {
 		_, current := AttributeChoices(e, "to", 0, "a")
 		c.Equal("to "+one.want, current.Title)
 		c.Equal(one.want, def.String(), "as the source of a bonus one of its thresholds gives")
+		c.Equal(one.want, def.ResolveFullName())
+		c.Equal(one.want, def.CombinedName())
+		c.Equal(one.want+"|"+one.want, ResolveScript(e, ScriptSelfProvider{},
+			`entity.attributes.filter(a => a.id == "a").map(a => a.name + "|" + a.fullName).join()`))
 	}
 }
 
