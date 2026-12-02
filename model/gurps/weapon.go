@@ -1179,7 +1179,39 @@ func (w *Weapon) UsageNotesWithReplacements() string {
 
 // ResolveUsageNotes resolves the usage notes, running any embedded scripts to get the final result.
 func (w *Weapon) ResolveUsageNotes() string {
-	return ResolveText(w.Entity(), deferredNewScriptWeapon(w), w.UsageNotesWithReplacements())
+	return resolveFieldText(w.usageNotesScripts())
+}
+
+// UsageNotesScriptError returns what stops the scripts in the usage notes from producing a result, one per line, or ""
+// when nothing does. Without an entity, only syntax errors are reported.
+func (w *Weapon) UsageNotesScriptError() string {
+	return textScriptError(w.usageNotesScripts())
+}
+
+// usageNotesScripts returns what ResolveUsageNotes resolves the scripts of the usage notes with.
+func (w *Weapon) usageNotesScripts() (entity *Entity, self ScriptSelfProvider, text string, field *scriptField) {
+	return textFieldScripts(w.UsageNotesWithReplacements(), func() (*Entity, ScriptSelfProvider, *scriptField) {
+		return w.Entity(), deferredNewScriptWeapon(w),
+			&scriptField{shown: w.UsageNotes, replacements: w.NameableReplacements()}
+	})
+}
+
+// scriptError returns what stops the weapon's scripts from producing a result, one per line, each led by the name of
+// its field: those of the usage notes, of the damage dice, as the selector overrides resolve them, and of the notes of
+// the owner's modifiers that Notes shows.
+func (w *Weapon) scriptError() string {
+	var lines []string
+	if problem := w.UsageNotesScriptError(); problem != "" {
+		lines = appendScriptError(lines, i18n.Text("Notes"), problem)
+	}
+	lines = appendScriptError(lines, "", w.Damage.scriptError())
+	switch owner := w.Owner.(type) {
+	case *Trait:
+		lines = appendModifierNotesScriptErrors(lines, owner.Modifiers, (*TraitModifier).ShowsNotesOnWeapon)
+	case *Equipment:
+		lines = appendModifierNotesScriptErrors(lines, owner.Modifiers, (*EquipmentModifier).ShowsNotesOnWeapon)
+	}
+	return strings.Join(lines, "\n")
 }
 
 // NameableReplacements returns the replacements to be used with this weapon: those of the modifier holding it, which
@@ -1316,8 +1348,13 @@ func (w *Weapon) CellData(columnID int, data *CellData) {
 	case WeaponDescriptionColumn:
 		data.Primary = w.String()
 		data.Secondary = w.Notes()
+		data.ScriptError = w.scriptError()
 	case WeaponUsageColumn:
 		data.Primary = w.UsageWithReplacements()
+		if !data.ForPage {
+			// Off a page there is no description column, and this one describes the weapon.
+			data.ScriptError = w.scriptError()
+		}
 	case WeaponSLColumn:
 		data.Primary = w.SkillLevel(&buffer).String()
 	case WeaponParryColumn:

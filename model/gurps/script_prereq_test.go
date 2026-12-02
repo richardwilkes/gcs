@@ -21,13 +21,16 @@ import (
 )
 
 // TestScriptPrereqEvaluate verifies how a script's result maps to met, the reason and the failed state, and what an
-// unmet one writes.
+// unmet one writes, and that the syntax check reports what Evaluate does for a script that won't compile and nothing
+// for one that only fails when it runs. An error is positioned in the script as written, before the replacements of the
+// item judged are applied to it.
 func TestScriptPrereqEvaluate(t *testing.T) {
 	c := check.New(t)
 	entity := NewEntity()
 	for _, one := range []struct {
-		name, script, reason, text string
-		met, failed                bool
+		name, script, reason, text, syntax string
+		replacements                       map[string]string
+		met, failed                        bool
 	}{
 		{name: "Big", script: "", met: true},
 		{name: "Big", script: "true", met: true},
@@ -48,16 +51,45 @@ func TestScriptPrereqEvaluate(t *testing.T) {
 		},
 		{
 			script: "\n\nfoo(;", reason: "SyntaxError: Unexpected token ; at 3:5", failed: true,
-			text: "A custom check (couldn't run: SyntaxError: Unexpected token ; at 3:5)",
+			text:   "A custom check (couldn't run: SyntaxError: Unexpected token ; at 3:5)",
+			syntax: "SyntaxError: Unexpected token ; at 3:5",
 		},
-		{script: "\n\n#!x\nfoo(;", reason: "SyntaxError: Unexpected token ; at 4:5", failed: true},
-		{script: "\n  foo(;", reason: "SyntaxError: Unexpected token ; at 2:7", failed: true},
+		{
+			script: "\n\n#!x\nfoo(;", reason: "SyntaxError: Unexpected token ; at 4:5", failed: true,
+			syntax: "SyntaxError: Unexpected token ; at 4:5",
+		},
+		{
+			script: "\n  foo(;", reason: "SyntaxError: Unexpected token ; at 2:7", failed: true,
+			syntax: "SyntaxError: Unexpected token ; at 2:7",
+		},
+		{
+			script: " <script>foo(;</script>", reason: "SyntaxError: Unexpected token ; at 1:14", failed: true,
+			syntax: "SyntaxError: Unexpected token ; at 1:14",
+		},
+		{
+			script: "\n@x@; foo(;", replacements: map[string]string{"x": "1\n+ 2"},
+			reason: "SyntaxError: Unexpected token ; at 2:10", failed: true,
+			text:   "A custom check (couldn't run: SyntaxError: Unexpected token ; at 2:10)",
+			syntax: "SyntaxError: Unexpected token ; at 2:10",
+		},
+		{
+			script: "<script>@x@; foo(;</script>", replacements: map[string]string{"x": "1\n+ 2"},
+			reason: "SyntaxError: Unexpected token ; at 1:18", failed: true,
+			syntax: "SyntaxError: Unexpected token ; at 1:18",
+		},
 		{script: "\n<script>true</script> ", met: true},
 	} {
 		p := NewScriptPrereq()
 		p.Name = one.name
 		p.Script = one.script
-		result, reason := p.Evaluate(entity, nil)
+		var exclude any
+		if one.replacements != nil {
+			trait := NewTrait(entity, nil, false)
+			trait.Replacements = one.replacements
+			exclude = trait
+		}
+		c.Equal(one.syntax, p.SyntaxError(exclude), "syntax check of %q", one.script)
+		result, reason := p.Evaluate(entity, exclude)
 		met, failed := result == CheckMet, result == CheckFailed
 		c.Equal(one.met, met, one.script)
 		c.Equal(one.failed, failed, one.script)
@@ -67,7 +99,7 @@ func TestScriptPrereqEvaluate(t *testing.T) {
 			c.Equal(one.reason, reason, one.script)
 		}
 		var tooltip xbytes.InsertBuffer
-		c.Equal(met, p.Satisfied(entity, nil, &tooltip, "\n- ", nil), one.script)
+		c.Equal(met, p.Satisfied(entity, exclude, &tooltip, "\n- ", nil), one.script)
 		if !met {
 			c.True(strings.HasPrefix(tooltip.String(), "\n- "+one.text), "%s: %q", one.script, tooltip.String())
 		}

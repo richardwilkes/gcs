@@ -12,6 +12,7 @@ package gurps
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"fmt"
 	"hash"
 	"slices"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"github.com/richardwilkes/gcs/v5/model/fxp"
 	"github.com/richardwilkes/gcs/v5/model/gurps/enums/attribute"
 	"github.com/richardwilkes/gcs/v5/model/gurps/enums/stlimit"
+	"github.com/richardwilkes/toolbox/v2/i18n"
 	"github.com/richardwilkes/toolbox/v2/xbytes"
 	"github.com/richardwilkes/toolbox/v2/xhash"
 	"github.com/richardwilkes/toolbox/v2/xstrings"
@@ -380,6 +382,32 @@ func (a *Attribute) thresholdFor(def *AttributeDef, cur fxp.Int) *PoolThreshold 
 		}
 	}
 	return nil
+}
+
+// ScriptError returns what stops the scripts of the attribute's definition from producing a result for it, one per
+// line, each led by the name of its field: those of its base value and of the value and explanation of each of its
+// thresholds. It is "" when nothing does, and for an attribute with no definition or that of a separator.
+func (a *Attribute) ScriptError() string {
+	if a == nil {
+		return ""
+	}
+	def := a.AttributeDef()
+	if def == nil || def.IsSeparator() {
+		return ""
+	}
+	var lines []string
+	if problem := def.BaseScriptError(a); problem != "" {
+		lines = appendScriptError(lines, i18n.Text("Base Value"), problem)
+	}
+	for _, threshold := range def.Thresholds {
+		if problem := threshold.ThresholdScriptError(a); problem != "" {
+			lines = appendScriptError(lines, fmt.Sprintf(i18n.Text("%s threshold"), threshold.String()), problem)
+		}
+		if problem := threshold.ExplanationScriptError(a); problem != "" {
+			lines = appendScriptError(lines, fmt.Sprintf(i18n.Text("%s explanation"), threshold.String()), problem)
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 // PointCost returns the number of points spent on this Attribute. While the prerequisites of an item carrying a grant

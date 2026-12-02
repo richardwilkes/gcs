@@ -147,7 +147,9 @@ select rows in a list and choose **Item > Add as Grant**. See [Features](Feature
 ### Scripting
 
 You can calculate thresholds using JavaScript. This is useful if you want the effects to scale with your character’s
-HP, FP, or other values. See the [Scripting Guide](Scripting%20Guide).
+HP, FP, or other values. When a pool's base value, threshold, or explanation script fails, a warning
+![warning](images/icons/exclamationTriangle.svg) appears after the pool's name on the sheet; hover over the name to read
+the error. See the [Scripting Guide](Scripting%20Guide).
 
 ## Managing point pools
 

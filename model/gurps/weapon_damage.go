@@ -13,6 +13,7 @@ import (
 	"cmp"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"fmt"
 	"hash"
 	"slices"
 	"strings"
@@ -642,16 +643,74 @@ func (w *WeaponDamage) resolveDiceSpec(s string) (d dice.Dice, sub bool) {
 	if d, sub, ok = parsePotentialDiceSpec(s); ok {
 		return d, sub
 	}
-	var entity *Entity
+	entity, self := w.scriptContext()
+	var spec string
+	spec, sub = diceSpecOfResult(ResolveScript(entity, self, s))
+	return Roller.Parse(spec), sub
+}
+
+// DiceScriptError returns what stops the dice spec, one of the damage's own or one a selector override gives it, from
+// resolving to dice, or "" when nothing does or it needs no script. Without an entity, only syntax errors are reported.
+// A script's result is reported unless all of it is dice, although the damage uses whatever dice it starts with, since
+// the rest, such as the ".5" of "3.5" or the " cut" of "2d+1 cut", is dropped without a word.
+func (w *WeaponDamage) DiceScriptError(spec string) string {
+	if strings.TrimSpace(spec) == "" {
+		return ""
+	}
+	if _, _, ok := parsePotentialDiceSpec(spec); ok {
+		return ""
+	}
+	entity, self := w.scriptContext()
+	result, problem := scriptProblem(entity, self, "", spec, nil)
+	if problem != "" || entity == nil {
+		return problem
+	}
+	if diceSpec, _ := diceSpecOfResult(result); !isCompleteDiceSpec(diceSpec) {
+		return fmt.Sprintf(i18n.Text("The script's result, %q, is not dice"), result)
+	}
+	return ""
+}
+
+// scriptContext returns the entity and self the scripts of the damage's dice specs run with.
+func (w *WeaponDamage) scriptContext() (entity *Entity, self ScriptSelfProvider) {
 	if w.Owner != nil {
 		entity = w.Owner.Entity()
 	}
-	value := ResolveScript(entity, deferredNewScriptWeapon(w.Owner), s)
-	value = strings.TrimPrefix(strings.TrimSpace(value), "+")
-	if sub = isDiceSubtraction(value); sub {
-		value = value[1:]
+	return entity, deferredNewScriptWeapon(w.Owner)
+}
+
+// diceSpecOfResult returns the dice spec a dice script's result gives, without its sign, and whether the dice are
+// subtracted.
+func diceSpecOfResult(value string) (spec string, sub bool) {
+	spec = strings.TrimPrefix(strings.TrimSpace(value), "+")
+	if sub = isDiceSubtraction(spec); sub {
+		spec = spec[1:]
 	}
-	return Roller.Parse(value), sub
+	return spec, sub
+}
+
+// scriptError returns what stops the scripts of the damage's dice specs, as the selector overrides resolve them, from
+// resolving to dice, one per line, each led by the name of its field: the base damage, the per-level damage, which is
+// left out where baseDamageDice leaves it out but not without an entity, where the unresolved form String gives
+// consults it, and the fragmentation. It isn't kept in the weapon's memo, since looking the memo up, which hashes the
+// weapon, costs more than finding it afresh.
+func (w *WeaponDamage) scriptError() string {
+	var lines []string
+	base := w.resolvedDamageString(selector.WeaponBaseDamageDice, w.Base, nil)
+	if problem := w.DiceScriptError(base); problem != "" {
+		lines = appendScriptError(lines, i18n.Text("Non-Leveled Damage Modifier"), problem)
+	}
+	if w.Owner == nil || w.Owner.Entity() == nil || w.levels() > 0 {
+		perLevel := w.resolvedDamageString(selector.WeaponBaseDamageDicePerLevel, w.BaseLeveled, nil)
+		if problem := w.DiceScriptError(perLevel); problem != "" {
+			lines = appendScriptError(lines, i18n.Text("Leveled Damage Modifier"), problem)
+		}
+	}
+	fragmentation := w.resolvedDamageString(selector.WeaponFragmentationDice, w.Fragmentation, nil)
+	if problem := w.DiceScriptError(fragmentation); problem != "" {
+		lines = appendScriptError(lines, i18n.Text("Fragmentation Base Damage"), problem)
+	}
+	return strings.Join(lines, "\n")
 }
 
 func parsePotentialDiceSpec(s string) (d dice.Dice, sub, ok bool) {

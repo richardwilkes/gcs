@@ -18,8 +18,10 @@ import (
 	"github.com/richardwilkes/gcs/v5/model/criteria"
 	"github.com/richardwilkes/gcs/v5/model/fxp"
 	"github.com/richardwilkes/gcs/v5/model/gurps"
+	"github.com/richardwilkes/gcs/v5/model/gurps/enums/equipmentsel"
 	"github.com/richardwilkes/gcs/v5/model/gurps/enums/feature"
 	"github.com/richardwilkes/gcs/v5/model/nameable"
+	"github.com/richardwilkes/gcs/v5/ux/svg"
 	"github.com/richardwilkes/gcs/v5/ux/uxtest"
 	"github.com/richardwilkes/toolbox/v2/check"
 	"github.com/richardwilkes/toolbox/v2/geom"
@@ -557,7 +559,8 @@ func TestEditorPageRefButtonFollowsTheField(t *testing.T) {
 }
 
 // TestEditorPageRefHighlightFallsBackToTheName verifies that the page reference button looks for the name on the page
-// while the highlight field is blank, as the page reference cell of a table does, and follows the name as edited.
+// while the highlight field is blank, as the page reference cell of a table does, and follows the name as edited. A
+// note's is its text, whose scripts are run on the note as edited, leaving what the sheet gets from them alone.
 func TestEditorPageRefHighlightFallsBackToTheName(t *testing.T) {
 	c := check.New(t)
 	sheet := newTestSheetForTemplate(t)
@@ -570,6 +573,18 @@ func TestEditorPageRefHighlightFallsBackToTheName(t *testing.T) {
 	c.Equal("Acute Vision", e.pageRefHighlight(), "the name as edited, not as saved")
 	e.editorData.PageRefHighlight = "Vision"
 	c.Equal("Vision", e.pageRefHighlight(), "a highlight is looked for as given")
+
+	note := gurps.NewNote(sheet.Entity(), nil, false)
+	note.MarkDown = "<script>self.tags.join('+')</script>"
+	note.Tags = []string{"a"}
+	note.PageRef = "B35"
+	c.Equal("a", note.String(), "precondition: the note's text on the sheet")
+	n, _ := buildEditorContent(sheet, note, initNoteEditor)
+	n.editorData.Tags = []string{"a", "b"}
+	c.Equal("a+b", n.pageRefHighlight(), "a note's text as edited")
+	sheet.Entity().DiscardCaches()
+	n.pageRefHighlight()
+	c.Equal("a", note.String(), "the note's text on the sheet is left alone")
 }
 
 // TestSkillEditorRowsFollowSubstitutions checks that the prerequisites, defaults and features of a skill editor read
@@ -1057,4 +1072,135 @@ func TestNestedEditorTitle(t *testing.T) {
 	c.Equal("Trait Editor for Template", outerTitle)
 	c.Equal("Trait Editor for Night Vision", innerTitle)
 	c.Equal("Trait Modifier Editor for Mod", modTitle)
+}
+
+// TestEditorsFollowTheirSheet verifies that what the editors of a sheet's items resolve against the sheet, the checks
+// of their scripts and prerequisites, closed or open to edit, the note preview and whether the uses left can be set,
+// follows a change to the sheet without an edit in the editor.
+func TestEditorsFollowTheirSheet(t *testing.T) {
+	c := check.New(t)
+	screen, _ := uxtest.StartHeadlessWorkspace(t, c)
+	const script = "<script>entity.weightInPounds > 300 ? nosuch : 1</script>"
+	entity := gurps.NewEntity()
+	entity.Profile.Weight = fxp.WeightFromInteger(150, fxp.Pound)
+	trait := gurps.NewTrait(entity, nil, false)
+	trait.LocalNotes = script
+	heavy := gurps.NewScriptPrereq()
+	heavy.Script = "entity.weightInPounds > 300"
+	list := gurps.NewPrereqList()
+	// The second is opened to edit.
+	list.Prereqs = gurps.Prereqs{heavy, heavy.Clone(nil)}
+	trait.Prereq = list.CloneAsPrereqList(nil)
+	bonus := gurps.NewEquipmentMaxUsesBonus()
+	bonus.SelectionType = equipmentsel.EquipmentWithName
+	bonus.NameCriteria.Qualifier = "Wand"
+	bonus.Amount = "-3"
+	drain := gurps.NewTrait(entity, nil, false)
+	drain.Features = gurps.Features{bonus}
+	entity.Traits = []*gurps.Trait{trait, drain}
+	wand := gurps.NewEquipment(entity, nil, false)
+	wand.Name = "Wand"
+	wand.MaxUses = 3
+	entity.CarriedEquipment = []*gurps.Equipment{wand}
+	note := gurps.NewNote(entity, nil, false)
+	note.MarkDown = script
+	entity.Notes = []*gurps.Note{note}
+	entity.Recalculate()
+	var sheet *Sheet
+	var traitEditor *editor[*gurps.Trait, *gurps.TraitEditData]
+	var wandEditor *editor[*gurps.Equipment, *gurps.EquipmentEditData]
+	screen.Do(func() {
+		sheet = NewSheet("test"+gurps.SheetExt, entity)
+		DisplayNewDockable(sheet)
+		traitEditor = EditTrait(sheet, trait)
+		wandEditor = EditEquipment(sheet, wand, true)
+		EditNote(sheet, note)
+	})
+	noteEditor := uxtest.SoleEditor[*editor[*gurps.Note, *gurps.NoteEditData]](t, screen, func(d unison.Dockable) bool {
+		_, ok := d.AsPanel().Self.(*editor[*gurps.Note, *gurps.NoteEditData])
+		return ok
+	})
+	var traitRow, noteRow *scriptFieldRow
+	var preview *unison.Markdown
+	var prereqs *prereqPanel
+	var usesLeft *unison.Panel
+	screen.Do(func() {
+		if p := panelBesideLabel(traitEditor.content, i18n.Text("Notes")); p != nil {
+			if row, ok := p.Self.(*scriptFieldRow); ok {
+				traitRow = row
+			}
+		}
+		noteRow, _ = uxtest.FirstPanelOfType[*scriptFieldRow](noteEditor.content)
+		preview, _ = uxtest.FirstPanelOfType[*unison.Markdown](noteEditor.content)
+		// Only an expanded panel shows the statuses of the prerequisites.
+		if prereqs, _ = uxtest.FirstPanelOfType[*prereqPanel](traitEditor.content); prereqs != nil {
+			if prereqs.collapse.collapsed {
+				prereqs.collapse.toggle()
+			}
+			prereqs.toggle("r.1")
+		}
+		if p := panelBesideLabel(wandEditor.content, i18n.Text("Uses Left")); p != nil && len(p.Children()) != 0 {
+			usesLeft = p.Children()[0]
+		}
+	})
+	if traitRow == nil || traitRow.label == nil || noteRow == nil || noteRow.label == nil || preview == nil ||
+		prereqs == nil || usesLeft == nil {
+		t.Fatal("the editors must check their notes in script fields with labels, the note editor show a preview, the " +
+			"trait editor the prerequisites and the equipment editor the uses left")
+	}
+	var openScript *scriptEditor
+	screen.Do(func() {
+		for panel := prereqs.FindRefKey("r.1:script"); panel != nil && openScript == nil; panel = panel.Parent() {
+			if e, ok := panel.Self.(*scriptEditor); ok {
+				openScript = e
+			}
+		}
+	})
+	if openScript == nil {
+		t.Fatal("the opened script prerequisite must show its script editor")
+	}
+	openResult := func() (text string) {
+		screen.Do(func() { text = openScript.result.plainText() })
+		return text
+	}
+	marked := func(row *scriptFieldRow) (has bool) {
+		screen.Do(func() { _, has = row.label.Drawable.(*scriptErrorMark) })
+		return has
+	}
+	shown := func() (text string) {
+		screen.Do(func() { text = string(preview.ContentBytes()) })
+		return text
+	}
+	heavyStatus := func() (icon *unison.SVG) {
+		screen.Do(func() {
+			for _, v := range prereqs.views {
+				if drawable, ok := v.icon.Drawable.(*unison.DrawableSVG); ok && v.node == prereqs.node("r.0") {
+					icon = drawable.SVG
+				}
+			}
+		})
+		return icon
+	}
+	settable := func() (enabled bool) {
+		screen.Do(func() { enabled = usesLeft.Enabled() })
+		return enabled
+	}
+	c.False(marked(traitRow), "precondition: the trait's notes resolve at a weight of 150 lb")
+	c.False(marked(noteRow), "precondition: as do the note's")
+	c.Equal("1", shown(), "precondition: the preview shows what the note's script gives at a weight of 150 lb")
+	c.True(heavyStatus() == svg.Not, "precondition: the trait's prerequisite isn't met at a weight of 150 lb")
+	c.Equal("Failed", openResult(), "precondition: nor is the one opened to edit")
+	c.False(settable(), "precondition: the wand's Uses Left is blank while a trait takes all 3 of its uses away")
+	screen.Do(func() {
+		entity.Profile.Weight = fxp.WeightFromInteger(400, fxp.Pound)
+		drain.Disabled = true
+		sheet.MarkModified(nil)
+	})
+	waitForEvaluation(screen)
+	c.True(marked(traitRow), "the trait editor's Notes label is marked once the sheet's weight makes the script fail")
+	c.True(marked(noteRow), "as is the note editor's")
+	c.True(strings.HasPrefix(shown(), "ReferenceError"), "and the preview shows the failure: %s", shown())
+	c.True(heavyStatus() == unison.CheckmarkSVG, "the trait editor's prerequisite is met at a weight of 400 lb")
+	c.Equal("Passed", openResult(), "as is the one opened to edit, whose script hasn't changed")
+	c.True(settable(), "the wand's Uses Left can be set once that trait is disabled on the sheet")
 }

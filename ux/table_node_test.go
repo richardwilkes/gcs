@@ -661,6 +661,49 @@ func TestChoiceTagFollowsTheRowColors(t *testing.T) {
 	c.Equal(unison.Ink(unison.ThemeError), tag.BackgroundInk, "a prerequisite tag must keep its own colors")
 }
 
+// TestScriptErrorsShowAsATagWithTheirOwnTooltip verifies that a cell whose row has scripts that couldn't produce a
+// result carries a tag saying so, with the message as the tag's own tooltip, both in a text cell and in the Markdown
+// cell of a note, which still shows the note.
+func TestScriptErrorsShowAsATagWithTheirOwnTooltip(t *testing.T) {
+	_, table := NewNodeTable(NewNotesProvider(gurps.NewEntity(), false), nil)
+	n := NewNode(table, nil, gurps.NewNote(nil, nil, false), false)
+	trait := gurps.NewTrait(nil, nil, false)
+	trait.Name = "Charisma"
+	note := gurps.NewNote(nil, nil, false)
+	note.MarkDown = "Some *notes*"
+	for _, one := range []struct {
+		name     string
+		cellData func(columnID int, data *gurps.CellData)
+		column   int
+		markdown bool
+	}{
+		{name: "trait description", cellData: trait.CellData, column: gurps.TraitDescriptionColumn},
+		{name: "note text", cellData: note.CellData, column: gurps.NoteTextColumn, markdown: true},
+	} {
+		t.Run(one.name, func(t *testing.T) {
+			c := check.New(t)
+			var data gurps.CellData
+			one.cellData(one.column, &data)
+			panel := n.CellFromCellData(&data, 200, unison.Black, unison.White, false).AsPanel()
+			_, tagged := uxtest.FirstPanelOfType[*unison.Tag](panel)
+			c.False(tagged, "a cell without script errors has no tag")
+
+			data.ScriptError = "Notes: ReferenceError: nosuch is not defined at 1:1"
+			panel = n.CellFromCellData(&data, 200, unison.Black, unison.White, false).AsPanel()
+			tag, tagged := uxtest.FirstPanelOfType[*unison.Tag](panel)
+			if !tagged {
+				t.Fatal("a cell with script errors must carry a tag")
+			}
+			c.Equal("Script error(s)", tag.Text.String())
+			c.Equal(data.ScriptError, tooltipText(tag.Tooltip), "the tag's own tooltip is the message")
+			if one.markdown {
+				_, shown := uxtest.FirstPanelOfType[*unison.Markdown](panel)
+				c.True(shown, "the note is still shown")
+			}
+		})
+	}
+}
+
 // TestPageRefLinkTakesNoMoreRoomThanItsText verifies that a page reference in a table cell is a link the size of its
 // text, with no tab stop or room left for a focus outline, since the focus stays with the table.
 func TestPageRefLinkTakesNoMoreRoomThanItsText(t *testing.T) {

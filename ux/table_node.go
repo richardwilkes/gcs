@@ -649,7 +649,18 @@ func (n *Node[T]) CellFromCellData(c *gurps.CellData, width float32, foreground,
 	case cell.PageRef:
 		return n.createPageRefCell(c, width, foreground)
 	case cell.Markdown:
-		return n.createMarkdownCell(c.Primary, width, fonts.PageFieldPrimary, foreground, background, selected, c.Dim)
+		md := n.createMarkdownCell(c.Primary, width, fonts.PageFieldPrimary, foreground, background, selected, c.Dim)
+		if c.ScriptError == "" {
+			return md
+		}
+		p := unison.NewPanel()
+		p.SetLayout(&unison.FlexLayout{
+			Columns: 1,
+			HAlign:  c.Alignment,
+		})
+		p.AddChild(md)
+		p.AddChild(n.scriptErrorTag(c.ScriptError))
+		return p
 	default:
 		return unison.NewPanel()
 	}
@@ -819,6 +830,9 @@ func (n *Node[T]) createLabelCell(c *gurps.CellData, width float32, foreground, 
 		p.AddChild(makeTagForNode(i18n.Text("Contradictory prerequisite(s)"), unison.ThemeWarning,
 			unison.ThemeOnWarning, n.secondaryFieldFont(), unison.TriangleExclamationSVG))
 	}
+	if c.ScriptError != "" {
+		p.AddChild(n.scriptErrorTag(c.ScriptError))
+	}
 	if c.TemplateInfo != "" {
 		// Unlike the prerequisite tags, whose colors are fixed, this one is drawn in the row's own colors, so it must
 		// follow them as the row is selected and deselected rather than keeping those it was built with (see
@@ -882,6 +896,16 @@ func labelCellTooltip(c *gurps.CellData) string {
 func (n *Node[T]) errorTag(title string) *unison.Tag {
 	return makeTagForNode(title, unison.ThemeError, unison.ThemeOnError, n.secondaryFieldFont(),
 		unison.TriangleExclamationSVG)
+}
+
+// scriptErrorTag returns a tag that flags scripts of the row that couldn't produce a result. The message is the tag's
+// own plain-text tooltip rather than part of the cell's, which the reason for an unsatisfied prerequisite replaces and
+// which may be rendered as Markdown.
+func (n *Node[T]) scriptErrorTag(message string) *unison.Tag {
+	tag := makeTagForNode(i18n.Text("Script error(s)"), unison.ThemeWarning, unison.ThemeOnWarning,
+		n.secondaryFieldFont(), unison.TriangleExclamationSVG)
+	tag.Tooltip = newWrappedTooltip(message)
+	return tag
 }
 
 func makeTagForNode(title string, bg, fg unison.Ink, font unison.Font, img *unison.SVG) *unison.Tag {

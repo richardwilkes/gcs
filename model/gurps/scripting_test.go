@@ -490,14 +490,42 @@ func TestResolveScriptSyntaxErrorNamedOnce(t *testing.T) {
 // TestResolveTextReportsErrorPositionsInTheWholeText verifies that an error in a script section gives its message as
 // the script raised it and its position in the whole text as a text field shows it, where only "\n" ends a line and
 // each character is one column, whichever form the section runs in, and that a section starting with a hashbang still
-// runs.
+// runs. Checked without an entity, which compiles the sections without running them, a section that won't compile
+// gives exactly what running it does, one line per section, and one that compiles gives nothing, whatever running it
+// would raise.
 func TestResolveTextReportsErrorPositionsInTheWholeText(t *testing.T) {
 	c := check.New(t)
-	for _, one := range []struct{ text, want string }{
-		{text: "Notes\n\n<script>foo(;</script>", want: "Notes\n\nSyntaxError: Unexpected token ; at 3:13"},
-		{text: "<script>1 +\n1</script>\n<script>foo(;</script>", want: "2\nSyntaxError: Unexpected token ; at 3:13"},
-		{text: "Costs <script>foo(;</script> points", want: "Costs SyntaxError: Unexpected token ; at 1:19 points"},
-		{text: "<script>\"é\"; foo(;</script>", want: "SyntaxError: Unexpected token ; at 1:18"},
+	for _, one := range []struct{ text, want, syntax string }{
+		{
+			text:   "Notes\n\n<script>foo(;</script>",
+			want:   "Notes\n\nSyntaxError: Unexpected token ; at 3:13",
+			syntax: "SyntaxError: Unexpected token ; at 3:13",
+		},
+		{
+			text:   "<script>1 +\n1</script>\n<script>foo(;</script>",
+			want:   "2\nSyntaxError: Unexpected token ; at 3:13",
+			syntax: "SyntaxError: Unexpected token ; at 3:13",
+		},
+		{
+			text:   "Costs <script>foo(;</script> points",
+			want:   "Costs SyntaxError: Unexpected token ; at 1:19 points",
+			syntax: "SyntaxError: Unexpected token ; at 1:19",
+		},
+		{
+			text:   "<script>\"é\"; foo(;</script>",
+			want:   "SyntaxError: Unexpected token ; at 1:18",
+			syntax: "SyntaxError: Unexpected token ; at 1:18",
+		},
+		{
+			text:   "<script>foo(;</script> and <script>bar)</script>",
+			want:   "SyntaxError: Unexpected token ; at 1:13 and SyntaxError: Unexpected token ) at 1:39",
+			syntax: "SyntaxError: Unexpected token ; at 1:13\nSyntaxError: Unexpected token ) at 1:39",
+		},
+		{
+			text:   "Notes\n<script>if (x) return 1\nfoo(;</script>",
+			want:   "Notes\nSyntaxError: Unexpected token ; at 3:5",
+			syntax: "SyntaxError: Unexpected token ; at 3:5",
+		},
 		{text: "Notes\n<script>throw new Error(\"Error: x\")</script>", want: "Notes\nError: x at 2:15"},
 		{text: "Notes\n\n<script>throw 'x <eval>: y'</script>", want: "Notes\n\nx <eval>: y at 3:9"},
 		{text: "Notes\n\n<script>eval('foo(;')</script>", want: "Notes\n\nSyntaxError: Unexpected token ; at 3:13"},
@@ -511,8 +539,88 @@ func TestResolveTextReportsErrorPositionsInTheWholeText(t *testing.T) {
 		{text: "<script>if (true) return foo()</script>", want: "ReferenceError: foo is not defined at 1:29"},
 		{text: "Notes\n<script>#!x\n1</script>", want: "Notes\n1"},
 		{text: "Notes\n\n<script>#!x\nfoo()</script>", want: "Notes\n\nReferenceError: foo is not defined at 4:4"},
+		{
+			text:   "<script>function total(){ return 1 }\nvar total = total();\ntotal</script>",
+			want:   "SyntaxError: Identifier 'total' has already been declared at 2:5",
+			syntax: "SyntaxError: Identifier 'total' has already been declared at 2:5",
+		},
+		{
+			text:   "<script>#!x\nasync function f(){} async function f(){} 1</script>",
+			want:   "SyntaxError: Identifier 'f' has already been declared at 2:38",
+			syntax: "SyntaxError: Identifier 'f' has already been declared at 2:38",
+		},
+		{
+			text:   "<script>--> x\nfoo(;</script>",
+			want:   "SyntaxError: Unexpected token ; at 2:5",
+			syntax: "SyntaxError: Unexpected token ; at 2:5",
+		},
+		{text: "<script>new.target</script>", want: "undefined"},
+		{text: "<script>function f(){ foo() }\nf()</script>", want: "ReferenceError: foo is not defined at 1:26"},
+		{text: "<script>eval('1;\\n2;\\nfoo()')</script>", want: "ReferenceError: foo is not defined at 1:13"},
+		{text: "<script>(0, eval)('1;\\n2;\\nfoo()')</script>", want: "ReferenceError: foo is not defined at 1:18"},
+		{text: "<script>new Function('foo()')()</script>", want: "ReferenceError: foo is not defined at 1:30"},
 	} {
 		c.Equal(one.want, ResolveText(NewEntity(), ScriptSelfProvider{}, one.text), one.text)
+		c.Equal(one.syntax, textScriptError(nil, ScriptSelfProvider{}, one.text, nil), "syntax check of %q", one.text)
+	}
+}
+
+// TestScriptFieldErrorsPositionInShownText verifies that the check of a script field, and the text it resolves to,
+// give an error's position in the text the field shows, not in the text the substitutions made of it that the scripts
+// run in, whether the script is only compiled or is run, and for a modifier's notes, through its owner's replacements
+// and links.
+func TestScriptFieldErrorsPositionInShownText(t *testing.T) {
+	c := check.New(t)
+	sword := map[string]string{"w": "Broadsword\nand shield"}
+	for _, one := range []struct {
+		name  string
+		want  string
+		check func() string
+	}{
+		{name: "trait notes, compiled", want: "SyntaxError: Unexpected end of input at 1:16", check: func() string {
+			trait := NewTrait(nil, nil, false)
+			trait.LocalNotes = "@w@ <script>1 +</script>"
+			trait.Replacements = sword
+			return trait.LocalNotesScriptError()
+		}},
+		{name: "trait notes, run", want: "ReferenceError: foo is not defined at 1:16", check: func() string {
+			trait := addTraitWithFeatures(NewEntity(), "Gadget")
+			trait.LocalNotes = "@w@ <script>foo()</script>"
+			trait.Replacements = sword
+			return trait.LocalNotesScriptError()
+		}},
+		{
+			name: "trait notes, resolved", want: "Broadsword\nand shield ReferenceError: foo is not defined at 1:16",
+			check: func() string {
+				trait := addTraitWithFeatures(NewEntity(), "Gadget")
+				trait.LocalNotes = "@w@ <script>foo()</script>"
+				trait.Replacements = sword
+				return trait.ResolveLocalNotes()
+			},
+		},
+		{name: "linked modifier notes", want: "SyntaxError: Unexpected end of input at 1:20", check: func() string {
+			trait, mod := linkedTrait()
+			mod.LocalNotes = "@focus@ <script>1 +</script>"
+			trait.Replacements = map[string]string{"style": "Judo\nKarate"}
+			return mod.LocalNotesScriptError()
+		}},
+		{
+			name: "linked modifier notes, resolved", want: "Judo\nKarate SyntaxError: Unexpected end of input at 1:20",
+			check: func() string {
+				trait, mod := linkedTrait()
+				mod.LocalNotes = "@focus@ <script>1 +</script>"
+				trait.Replacements = map[string]string{"style": "Judo\nKarate"}
+				return mod.ResolveLocalNotes()
+			},
+		},
+		{name: "equipment value", want: "SyntaxError: Unexpected end of input at 1:10", check: func() string {
+			eqp := NewEquipment(nil, nil, false)
+			eqp.BaseValue = "@n@ + 1 +"
+			eqp.Replacements = map[string]string{"n": "10\n"}
+			return eqp.BaseValueScriptError()
+		}},
+	} {
+		c.Equal(one.want, one.check(), one.name)
 	}
 }
 
@@ -636,6 +744,91 @@ func TestScriptStoppedForPrereqsLeavesSheetResult(t *testing.T) {
 		c.True(abandonedScripts(e) > stopped, "the script is stopped as the prerequisites see the sheet")
 	}()
 	c.Equal(fxp.Ten, e.ResolveAttributeCurrent("will"), "but the sheet still gets Will's base from it")
+}
+
+// TestResolveApartKeepsResultsApart verifies that the scripts of a copy of an item holding other data, which shares the
+// item's ID and so the keys of its results, resolve inside ResolveApart to what the copy's data gives, whether the item
+// has a result recorded or not, and leave the item's results as its own data gives them, with an entity and without
+// one.
+func TestResolveApartKeepsResultsApart(t *testing.T) {
+	for _, one := range []struct {
+		name   string
+		entity *Entity
+	}{{name: "with an entity", entity: NewEntity()}, {name: "without one"}} {
+		t.Run(one.name, func(t *testing.T) {
+			c := check.New(t)
+			discard := func() {
+				if one.entity != nil {
+					one.entity.DiscardCaches()
+				} else {
+					DiscardGlobalResolveCache()
+				}
+			}
+			discard()
+			defer discard()
+			trait := NewTrait(one.entity, nil, false)
+			trait.LocalNotes = "<script>self.tags.join('+')</script>"
+			trait.Tags = []string{"a"}
+			edited := trait.Clone(LibraryFile{}, trait.DataOwner(), nil, Copy)
+			edited.Tags = []string{"a", "b"}
+			c.Equal("a", trait.Notes(), "precondition: the item's result is recorded")
+			c.Equal("a+b", ResolveApart(one.entity, edited.Notes), "the copy's result, not the one recorded for the item")
+			c.Equal("a", trait.Notes(), "the item's result is left in place")
+			discard()
+			c.Equal("a+b", ResolveApart(one.entity, edited.Notes), "the copy's result, with none recorded")
+			c.Equal("a", trait.Notes(), "the copy's result doesn't stand in for the item's")
+		})
+	}
+}
+
+// TestResolveApartIsPerGoroutine verifies that the results ResolveApart keeps apart without an entity are those of the
+// calling goroutine alone: another goroutine resolving the item's script meanwhile gets the item's result.
+func TestResolveApartIsPerGoroutine(t *testing.T) {
+	c := check.New(t)
+	DiscardGlobalResolveCache()
+	defer DiscardGlobalResolveCache()
+	trait := NewTrait(nil, nil, false)
+	trait.LocalNotes = "<script>self.tags.join('+')</script>"
+	trait.Tags = []string{"a"}
+	edited := trait.Clone(LibraryFile{}, nil, nil, Copy)
+	edited.Tags = []string{"a", "b"}
+	var elsewhere string
+	c.Equal("a+b", ResolveApart(nil, func() string {
+		result := edited.Notes()
+		done := make(chan struct{})
+		go func() {
+			elsewhere = trait.Notes()
+			close(done)
+		}()
+		<-done
+		return result
+	}), "precondition: the copy's result")
+	c.Equal("a", elsewhere, "another goroutine gets the item's result")
+}
+
+// TestResolveApartFindsAbandonedResults verifies that a script stopped before it could produce a result outside of
+// ResolveApart is not run again inside it, with an entity and without one: the result found inside gives the time
+// limit the script was stopped at outside.
+func TestResolveApartFindsAbandonedResults(t *testing.T) {
+	prev := scriptExecTimeLimitOverride.Load()
+	defer scriptExecTimeLimitOverride.Store(prev)
+	const script = "(function() { for (;;); })()"
+	for _, one := range []struct {
+		name   string
+		entity *Entity
+	}{{name: "with an entity", entity: NewEntity()}, {name: "without one"}} {
+		t.Run(one.name, func(t *testing.T) {
+			c := check.New(t)
+			DiscardGlobalResolveCache()
+			defer DiscardGlobalResolveCache()
+			resolve := func() string { return ResolveScript(one.entity, ScriptSelfProvider{}, script) }
+			SetScriptExecTimeLimitForTesting(fxp.FromStringForced("0.01"))
+			stopped := "script execution timed out (limited to 0.01 seconds)"
+			c.Equal(stopped, resolve(), "precondition: the script is stopped")
+			SetScriptExecTimeLimitForTesting(fxp.FromStringForced("0.02"))
+			c.Equal(stopped, ResolveApart(one.entity, resolve), "the stopped script is not run again")
+		})
+	}
 }
 
 // The per-script execution time limit the tests run with is the override SetScriptExecTimeLimitForTesting installs
@@ -1013,9 +1206,33 @@ func TestScriptEvalSemantics(t *testing.T) {
 }
 
 // Covers the shared resolution path: text the parser accepts is returned as it stands, anything else is run as a script
-// and its result parsed, and empty text or an unparseable result yields zero.
+// and its result parsed, and empty text or an unparseable result yields zero. The checks of the same text report
+// nothing for text that needs no script, which is never compiled; without an entity, only a script that won't compile;
+// and with one, a result that can't be parsed or what stopped the script.
 func TestResolveToNumberAndWeight(t *testing.T) {
 	c := check.New(t)
+	e := NewEntity()
+	for _, one := range []struct {
+		text   string
+		entity *Entity
+		number string
+		weight string
+	}{
+		{text: " 3 lb ", number: "SyntaxError: Unexpected identifier at 1:4"},
+		{text: "  "},
+		{text: "'many'"},
+		{
+			text: "'many'", entity: e, number: `The script's result, "many", is not a number`,
+			weight: `The script's result, "many", is not a weight`,
+		},
+		{text: "1 + 2", entity: e},
+		{text: `throw new Error("boom")`, entity: e, number: "Error: boom at 1:7", weight: "Error: boom at 1:7"},
+	} {
+		c.Equal(one.number, NumberScriptError(one.entity, ScriptSelfProvider{}, one.text), "number check of %q",
+			one.text)
+		c.Equal(one.weight, weightScriptError(one.entity, ScriptSelfProvider{}, one.text, fxp.Pound, nil),
+			"weight check of %q", one.text)
+	}
 	SuppressScriptResolveErrorLogging(func() {
 		c.Equal(fxp.FromInteger(42), ResolveToNumber(nil, ScriptSelfProvider{}, " 42 "), "a plain number")
 		c.Equal(fxp.FromInteger(42), ResolveToNumber(nil, ScriptSelfProvider{}, "6 * 7"), "a script result")

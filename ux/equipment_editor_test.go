@@ -146,6 +146,33 @@ func TestExtendedPreviewsFollowTheEdits(t *testing.T) {
 	}
 }
 
+// TestEquipmentEditorPreviewLeavesTheSheetAlone verifies that the Extended Value preview of equipment on a sheet runs
+// its value script on the equipment as edited, as the edit is made and as the editor rebuilds, which discards the
+// sheet's results first, while the sheet still gets the value the equipment's applied data gives.
+func TestEquipmentEditorPreviewLeavesTheSheetAlone(t *testing.T) {
+	c := check.New(t)
+	entity := gurps.NewEntity()
+	equipment := gurps.NewEquipment(entity, nil, false)
+	equipment.Quantity = fxp.One
+	equipment.Level = fxp.One
+	equipment.BaseValue = "self.level * 100"
+	entity.CarriedEquipment = append(entity.CarriedEquipment, equipment)
+	applied := fxp.FromInteger(100)
+	c.Equal(applied, equipment.ExtendedValue(), "precondition: the sheet's value")
+	e, content := buildEditorContent(nil, equipment, initEquipmentEditor(true))
+	// Extended Value is the first of the editor's non-editable fields.
+	shown := uxtest.PanelsOfType[*NonEditableField](content)
+	if len(shown) == 0 {
+		t.Fatal("the equipment editor has no Extended Value field")
+	}
+	e.editorData.Level = fxp.FromInteger(3)
+	e.MarkModified(nil)
+	c.Equal("300", shown[0].String(), "the preview follows the edited level")
+	e.Rebuild(false) // As deleting one of the editor's weapons does
+	c.Equal("300", shown[0].String(), "and still does once the editor rebuilds")
+	c.Equal(applied, equipment.ExtendedValue(), "the sheet's value is still that of the applied level")
+}
+
 // TestExtendedPreviewsShowAChoicesRange verifies that the editor of a container holding a choice yet to be made, or of
 // equipment whose mandatory modifier choice is yet to be made, previews the range the choice may come to, as the list
 // does, while one holding no choice, or whose options all come to the same, previews the single value and weight the

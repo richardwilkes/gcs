@@ -28,14 +28,17 @@ func EditTraitModifier(owner Rebuildable, modifier *gurps.TraitModifier) *editor
 }
 
 func initTraitModifierEditor(e *editor[*gurps.TraitModifier, *gurps.TraitModifierEditData], content *unison.Panel) func() {
+	notesCheck := func() string {
+		return readApart(traitModifierWithOverlay(e.target, e.editorData), (*gurps.TraitModifier).LocalNotesScriptError)
+	}
 	if e.target.Container() {
 		initModifierContainerEditor(content, &e.editorData.TraitModifierSyncData,
-			&e.editorData.ModifierContainerSyncData, e.pageRefHighlight)
+			&e.editorData.ModifierContainerSyncData, e.pageRefHighlight, notesCheck)
 		return nil
 	}
 	addNameLabelAndField(content, &e.editorData.Name)
 	addModifierShowInTitleCheckBox(content, &e.editorData.ShowInTitle)
-	addNotesLabelAndField(content, &e.editorData.LocalNotes)
+	addNotesLabelAndField(content, &e.editorData.LocalNotes, notesCheck)
 	addModifierNotesCheckBoxes(content, &e.editorData.HideNotes, &e.editorData.ShowNotesOnWeapon)
 	addVTTNotesLabelAndField(content, &e.editorData.VTTNotes)
 	content.AddChild(unison.NewPanel())
@@ -111,7 +114,9 @@ func initTraitModifierEditor(e *editor[*gurps.TraitModifier, *gurps.TraitModifie
 }
 
 // traitModifierWithOverlay returns a copy of the modifier with the editor's working data applied, so that cost
-// computations reflect what has been entered rather than what was last applied.
+// computations reflect what has been entered rather than what was last applied. Unlike a Clone, the copy keeps the
+// modifier's link to its trait, which its scripts reach as self.attachedTo. It keeps the modifier's ID too, so whatever
+// runs its scripts reads it through readApart.
 func traitModifierWithOverlay(t *gurps.TraitModifier, overlay *gurps.TraitModifierEditData) *gurps.TraitModifier {
 	clone := *t
 	clone.TraitModifierEditData = *overlay

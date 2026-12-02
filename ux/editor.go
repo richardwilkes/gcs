@@ -32,6 +32,7 @@ var (
 	_ Rebuildable                = &editor[*gurps.Note, *gurps.NoteEditData]{}
 	_ Owned                      = &editor[*gurps.Note, *gurps.NoteEditData]{}
 	_ readOnlyView               = &editor[*gurps.Note, *gurps.NoteEditData]{}
+	_ SheetSourceUser            = &editor[*gurps.Note, *gurps.NoteEditData]{}
 )
 
 // The data of every kind of item whose editor gets the Set Substitutions button, which relies on it.
@@ -56,6 +57,9 @@ type editor[N gurps.Node[N], D gurps.EditorData[N]] struct {
 	nameablesScratch     N
 	nameablesKeys        map[string]string
 	modificationCallback func()
+	// sheetChangedCallback brings up to date what the content shows from the target's sheet that DeepSync doesn't
+	// reach, such as the note preview; see SheetChanged.
+	sheetChangedCallback func()
 	preApplyCallback     func(D)
 	scale                int
 	// syncedChoice is the choice picker a pending "Sync with Source" last changed the target's to, or nil if none has
@@ -399,11 +403,39 @@ func rowSections(content *unison.Panel) []rowSection {
 // editedClone returns a copy of the target with the editor's pending changes applied. It has no parent, so that nothing
 // done to it can reach into the target's tree.
 func (e *editor[N, D]) editedClone() N {
-	clone := e.target.Clone(e.target.GetSource().LibraryFile, e.target.DataOwner(), nil, gurps.Copy)
-	e.editorData.ApplyTo(clone)
+	var none N
+	return e.editedUnder(none)
+}
+
+// editedInPlace returns a copy of the target with the editor's pending changes applied, under the target's parent, so
+// that its scripts find what the target's would, such as self.parent. Unlike editedClone's, its parent leads into the
+// target's tree, so it is for reading only, through readApart; the parent doesn't hold it.
+func (e *editor[N, D]) editedInPlace() N {
+	return e.editedUnder(e.target.Parent())
+}
+
+// readApart returns what read returns for a copy of an item holding an editor's pending changes, with the scripts it
+// resolves kept apart (see gurps.ResolveApart). A script's result is keyed by the ID of the item it runs as and its
+// text, not by what it reads. The copy keeps the item's ID, so its results must neither be taken from the item's nor
+// take their place; a weapon's editor data, a copy with an ID of its own, keeps that ID as it is edited, so its results
+// must not outlast the read.
+func readApart[N gurps.Node[N], T any](edited N, read func(N) T) T {
+	return gurps.ResolveApart(gurps.EntityFromNode(edited), func() T { return read(edited) })
+}
+
+// editedUnder returns a copy of the target, under the parent, with the editor's pending changes applied.
+func (e *editor[N, D]) editedUnder(parent N) N {
+	clone := cloneWithEdits(e.target, e.editorData, parent)
 	if e.sourceCleared {
 		clone.ClearSource()
 	}
+	return clone
+}
+
+// cloneWithEdits returns a copy of the target, under the parent, with the editor data applied.
+func cloneWithEdits[N gurps.Node[N], D gurps.EditorData[N]](target N, data D, parent N) N {
+	clone := target.Clone(target.GetSource().LibraryFile, target.DataOwner(), parent, gurps.Copy)
+	data.ApplyTo(clone)
 	return clone
 }
 
@@ -411,9 +443,11 @@ func (e *editor[N, D]) editedClone() N {
 // editor holds or, while it holds none, the name as edited, resolved by the page reference cell of the target with
 // the pending changes applied so that it matches what the table the target sits in opens with.
 func (e *editor[N, D]) pageRefHighlight() string {
-	var data gurps.CellData
-	e.editedClone().CellData(gurps.PageRefCellAlias, &data)
-	return data.Secondary
+	return readApart(e.editedClone(), func(edited N) string {
+		var data gurps.CellData
+		edited.CellData(gurps.PageRefCellAlias, &data)
+		return data.Secondary
+	})
 }
 
 func (e *editor[N, D]) prepareForSubstitutions() (tmpNode N, m map[string]string) {
@@ -538,6 +572,40 @@ func (e *editor[N, D]) Rebuild(_ bool) {
 	}
 	e.MarkModified(nil)
 	e.MarkForLayoutRecursively()
+}
+
+// SheetChanged implements SheetSourceUser. What the content shows of the target with the pending changes applied, such
+// as whether its scripts fail, is resolved against the sheet the target is on, so a change to that sheet brings it up
+// to date, without logging the failures of a script still being typed. Unlike MarkModified, it leaves out the
+// modification callback, which may change the editor's data, as the equipment editor's does when it clamps the uses
+// left to a lower maximum.
+func (e *editor[N, D]) SheetChanged(sheet *Sheet) {
+	if entity := gurps.EntityFromNode(e.target); entity == nil || entity != sheet.Entity() {
+		return
+	}
+	gurps.SuppressScriptResolveErrorLogging(func() {
+		DeepSync(e.content)
+		for _, child := range e.content.Children() {
+			if follower, ok := child.Self.(sheetFollower); ok {
+				follower.sheetChanged()
+			}
+		}
+		if e.sheetChangedCallback != nil {
+			e.sheetChangedCallback()
+		}
+	})
+	if e.readOnly {
+		e.makeReadOnly()
+	}
+	e.MarkForRedraw()
+}
+
+// sheetFollower is a section of an editor's content that checks what it shows against the sheet the editor's target
+// is on, but whose Sync checks it again only once what the section edits has changed, so SheetChanged tells it when
+// the sheet has.
+type sheetFollower interface {
+	// sheetChanged tells the section that the sheet has changed.
+	sheetChanged()
 }
 
 func (e *editor[N, D]) AttemptClose() bool {

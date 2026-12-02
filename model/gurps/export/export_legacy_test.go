@@ -424,7 +424,7 @@ func TestLegacyExportSharedNodeKeys(t *testing.T) {
 	group.Children = append(group.Children, trait)
 	mod := gurps.NewTraitModifier(e, nil, false)
 	mod.Name = "Mitigator"
-	mod.LocalNotes = "mod note"
+	mod.LocalNotes = "mod <script>'note'</script>"
 	trait.Modifiers = append(trait.Modifiers, mod)
 	e.Traits = []*gurps.Trait{group}
 
@@ -440,9 +440,10 @@ func TestLegacyExportSharedNodeKeys(t *testing.T) {
 
 	eqp := gurps.NewEquipment(e, nil, false)
 	eqp.Name = "Rock"
+	eqp.LocalNotes = "Grip: <script>1 + 1</script>"
 	eqpMod := gurps.NewEquipmentModifier(e, nil, false)
 	eqpMod.Name = "Sharp"
-	eqpMod.LocalNotes = "eqp mod note"
+	eqpMod.LocalNotes = "eqp mod <script>'note'</script>"
 	eqp.Modifiers = append(eqp.Modifiers, eqpMod)
 	e.CarriedEquipment = append(e.CarriedEquipment, eqp)
 
@@ -455,7 +456,8 @@ func TestLegacyExportSharedNodeKeys(t *testing.T) {
 	e.Notes = append(e.Notes, noteGroup)
 
 	// TYPE emits the container type, PARENT_ID is empty for top-level nodes, the prereq failure shows up in both
-	// SATISFIED and STYLE_INDENT_WARNING, and MODIFIER_NOTES_FOR_ resolves the active modifier.
+	// SATISFIED and STYLE_INDENT_WARNING, and MODIFIER_NOTES_FOR_ gives the active modifier's notes with their scripts
+	// resolved.
 	t.Run("traits", func(t *testing.T) {
 		c := check.New(t)
 		c.Equal("ALTERNATIVE_ABILITIES|"+string(group.ID())+"||B1|Y||0|\n"+
@@ -496,10 +498,11 @@ func TestLegacyExportSharedNodeKeys(t *testing.T) {
 			"@SPELLS_LOOP_START@DESCRIPTION|@DESCRIPTION_MODIFIER_NOTES_PAREN@SPELLS_LOOP_END"))
 	})
 
-	// MODIFIER_NOTES_FOR_ resolves the active modifier and DESCRIPTION includes the modifier notes.
+	// MODIFIER_NOTES_FOR_ gives the active modifier's notes and DESCRIPTION includes the modifier notes and the
+	// equipment's own, each with their scripts resolved.
 	t.Run("equipment", func(t *testing.T) {
 		c := check.New(t)
-		c.Equal("eqp mod note|Rock<div class=\"note\">Sharp (eqp mod note)</div>",
+		c.Equal("eqp mod note|Rock<div class=\"note\">Sharp (eqp mod note)</div><div class=\"note\">Grip: 2</div>",
 			runLegacyExport(t, c, e, "@EQUIPMENT_LOOP_START@MODIFIER_NOTES_FOR_Sharp|@DESCRIPTION@EQUIPMENT_LOOP_END"))
 	})
 

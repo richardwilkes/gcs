@@ -29,6 +29,7 @@ import (
 	"github.com/richardwilkes/unison/enums/align"
 	"github.com/richardwilkes/unison/enums/paintstyle"
 	"github.com/richardwilkes/unison/enums/role"
+	"github.com/richardwilkes/unison/enums/side"
 	"github.com/zeebo/xxh3"
 )
 
@@ -557,11 +558,22 @@ func (a *AttrPanel) Sync() {
 
 // updateBonusTooltips sets the tooltip on both the name label and the value field of an attribute's row, listing the
 // sources of the bonuses currently affecting it. Point pool labels show only the abbreviated name, so their full name
-// leads the tooltip unless it is what the label shows.
+// leads that list unless it is what the label shows. What stops the scripts of the attribute's definition from
+// producing a result, if anything does, leads the tooltip and marks the name label, after its text so that the names
+// stay aligned.
 func (a *AttrPanel) updateBonusTooltips(id string, attr *gurps.Attribute) {
 	text := a.bonusTooltipText(attr)
+	problem := attr.ScriptError()
+	if problem != "" {
+		lead := i18n.Text("Script error(s):") + "\n" + problem
+		if text != "" {
+			lead += "\n\n" + text
+		}
+		text = lead
+	}
 	if label, ok := a.nameLabels[id]; ok {
 		label.Tooltip = wrappedTooltipOrNil(text)
+		markScriptError(label, problem != "", side.Right)
 	}
 	if field, ok := a.valueFields[id]; ok {
 		setFieldTooltip(field, wrappedTooltipOrNil(text))

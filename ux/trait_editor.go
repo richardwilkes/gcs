@@ -53,7 +53,8 @@ func initTraitEditor(e *editor[*gurps.Trait, *gurps.TraitEditData], content *uni
 	// none, save a grant's copy, which goes to the sheet with whatever the grant gives it.
 	entity := gurps.EntityFromNode(e.target)
 	addNameLabelAndField(content, &e.editorData.Name)
-	addNotesLabelAndField(content, &e.editorData.LocalNotes)
+	addNotesLabelAndField(content, &e.editorData.LocalNotes,
+		func() string { return readApart(e.editedInPlace(), (*gurps.Trait).LocalNotesScriptError) })
 	if !choice {
 		addVTTNotesLabelAndField(content, &e.editorData.VTTNotes)
 		if entity != nil || granted {
@@ -105,7 +106,9 @@ func initTraitEditor(e *editor[*gurps.Trait, *gurps.TraitEditData], content *uni
 			HAlign: align.End,
 			VAlign: align.Middle,
 		})
-		resolvedMaxLevels := func() fxp.Int { return cloneTraitWithOverlay(e.target, e.editorData).ResolvedMaxLevels() }
+		resolvedMaxLevels := func() fxp.Int {
+			return readApart(cloneTraitWithOverlay(e.target, e.editorData), (*gurps.Trait).ResolvedMaxLevels)
+		}
 		wrapper = unison.NewPanel()
 		wrapper.SetLayout(&unison.FlexLayout{
 			Columns:  3,
@@ -126,7 +129,8 @@ func initTraitEditor(e *editor[*gurps.Trait, *gurps.TraitEditData], content *uni
 			func(value string) {
 				e.editorData.MaxLevels = value
 				MarkModified(content)
-			}, false)
+			},
+			func() string { return readApart(e.editedInPlace(), (*gurps.Trait).MaxLevelsScriptError) }, false)
 		content.AddChild(NewFieldLeadingLabel(i18n.Text("Adjusted Maximum Level"), false))
 		adjustedMaxLevelField := NewNonEditableField(func(field *NonEditableField) {
 			if maximum := resolvedMaxLevels(); maximum > 0 {
@@ -281,6 +285,8 @@ func adjustSlotsField(field *IntegerField, containerType container.Type) {
 	AdjustFieldBlank(field, containerType != container.AlternativeAbilities)
 }
 
+// cloneTraitWithOverlay returns a throwaway copy of the trait holding the editor's pending data. The copy keeps the
+// trait's ID, so whatever runs its scripts reads it through readApart.
 func cloneTraitWithOverlay(t *gurps.Trait, overlay *gurps.TraitEditData) *gurps.Trait {
 	clone := t.Clone(t.Source.LibraryFile, t.DataOwner(), t.Parent(), gurps.Copy)
 	clone.TraitEditData = *overlay

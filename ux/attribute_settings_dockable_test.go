@@ -512,6 +512,75 @@ func TestApplyingSheetAttributesUpdatesTheSheet(t *testing.T) {
 	})
 }
 
+// TestSheetAttributeScriptChecksFollowTheSheet verifies that the scripts of a sheet's attribute definitions, which are
+// checked against the sheet, are checked again when the sheet changes, so that the mark on a field's label follows the
+// sheet without an edit in the dockable.
+func TestSheetAttributeScriptChecksFollowTheSheet(t *testing.T) {
+	c := check.New(t)
+	screen, _ := uxtest.StartHeadlessWorkspace(t, c)
+	entity := gurps.NewEntity()
+	entity.SheetSettings.Attributes.Set["will"].Base = "entity.weightInPounds > 300 ? nosuch : 10"
+	entity.Profile.Weight = fxp.WeightFromInteger(150, fxp.Pound)
+	var sheet *Sheet
+	screen.Do(func() {
+		sheet = NewSheet("test"+gurps.SheetExt, entity)
+		DisplayNewDockable(sheet)
+		ShowAttributeSettings(sheet)
+	})
+	d := uxtest.SoleEditor[*attributeSettingsDockable](t, screen, func(one unison.Dockable) bool {
+		s, ok := one.AsPanel().Self.(*attributeSettingsDockable)
+		return ok && s.owner == sheet
+	})
+	var label *unison.Label
+	screen.Do(func() {
+		askAttrRow(t, d, "will", true)
+		field := widgetFor[*StringField](t, d, d.model.Set["will"].KeyPrefix+"base")
+		if row, ok := field.Parent().Self.(*scriptFieldRow); ok {
+			label = row.label
+		}
+	})
+	if label == nil {
+		t.Fatal("the base value field must sit in a script field row with a label")
+	}
+	marked := func() (has bool) {
+		screen.Do(func() { _, has = label.Drawable.(*scriptErrorMark) })
+		return has
+	}
+	c.False(marked(), "precondition: the base value resolves at a weight of 150 lb")
+	screen.Do(func() {
+		entity.Profile.Weight = fxp.WeightFromInteger(400, fxp.Pound)
+		sheet.MarkModified(nil)
+	})
+	waitForEvaluation(screen)
+	c.True(marked(), "the base value's label is marked once the sheet's weight makes the script fail")
+}
+
+// TestSheetAttributeScriptsAreCheckedAsEdited verifies that the scripts of a sheet's attribute definitions are checked
+// against the attributes the definitions being edited define rather than those the sheet has until they are applied:
+// one just added is found, and one just deleted is not.
+func TestSheetAttributeScriptsAreCheckedAsEdited(t *testing.T) {
+	c := check.New(t)
+	sheet := newTestSheetForTemplate(t)
+	d := newAttributeSettingsDockable(sheet, sheet.Entity().SheetSettings.Attributes.Clone())
+	d.undoMgr = unison.NewUndoManager(100, func(err error) { panic(err) })
+	initTestSettingsContent(&d.undoableSettingsDockable)
+	c.Equal("a", d.addAttributeDef().DefID, "precondition: the ID of the attribute added")
+	askAttrRow(t, d, "will", true)
+	will := d.model.Set["will"]
+	row, ok := widgetFor[*StringField](t, d, will.KeyPrefix+"base").Parent().Self.(*scriptFieldRow)
+	if !ok {
+		t.Fatal("the base value field must sit in a script field row")
+	}
+	will.Base = "$a + 10"
+	row.refresh()
+	c.Equal("", row.message, "an attribute just added is found")
+	delete(d.model.Set, "dx")
+	will.Base = "$dx + 10"
+	row.refresh()
+	c.True(strings.HasPrefix(row.message, "ReferenceError: $dx is not defined"),
+		"an attribute just deleted is not: %s", row.message)
+}
+
 // TestApplyingDefaultAttributesSyncsTheListsWithoutAnEntity verifies that applying the default attribute definitions
 // syncs the open templates and library lists, which show the default definitions' names, so that their columns and
 // rows are sized for the new names and redrawn with them, and leaves the open loot sheets, which show no attributes,

@@ -21,13 +21,16 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/dop251/goja"
 	"github.com/dop251/goja/parser"
 	"github.com/richardwilkes/gcs/v5/model/fxp"
 	"github.com/richardwilkes/gcs/v5/model/jio"
+	"github.com/richardwilkes/gcs/v5/model/nameable"
 	"github.com/richardwilkes/toolbox/v2/errs"
+	"github.com/richardwilkes/toolbox/v2/i18n"
 	"github.com/richardwilkes/toolbox/v2/tid"
 	"github.com/richardwilkes/toolbox/v2/xos"
 )
@@ -359,13 +362,135 @@ var (
 	oldScriptCache   map[string]*goja.Program
 )
 
-// discardScriptCache drops every compiled program the script cache holds. The cache bounds itself, so this exists only
-// for tests that need a known starting point.
+// discardScriptCache drops every compiled program the script cache holds, along with the syntax verdicts (see
+// scriptSyntaxError). Both bound themselves, so this exists only for tests that need a known starting point.
 func discardScriptCache() {
 	scriptCacheMutex.Lock()
-	defer scriptCacheMutex.Unlock()
 	clear(scriptCache)
 	oldScriptCache = nil
+	scriptCacheMutex.Unlock()
+	syntaxVerdictsMutex.Lock()
+	defer syntaxVerdictsMutex.Unlock()
+	clear(syntaxVerdicts)
+	oldSyntaxVerdicts = nil
+}
+
+// syntaxVerdicts holds what scriptSyntaxError found for each script text it was asked about, nil for one that
+// compiles, since the rows of a table with no entity check their scripts afresh each time their cells are derived. It
+// is bounded the way scriptCache is, with oldSyntaxVerdicts as its retiring generation, and is reached from several
+// goroutines, so all access is guarded by syntaxVerdictsMutex.
+var (
+	syntaxVerdictsMutex sync.Mutex
+	syntaxVerdicts      = make(map[string]*scriptError, maximumCachedScriptPrograms)
+	oldSyntaxVerdicts   map[string]*scriptError
+)
+
+// scriptSyntaxError returns the error running the script text would report for a script that won't compile, with the
+// same message and position, or nil when it compiles. None of the script is run.
+func scriptSyntaxError(text string) *scriptError {
+	syntaxVerdictsMutex.Lock()
+	verdict, known := syntaxVerdicts[text]
+	if !known {
+		if verdict, known = oldSyntaxVerdicts[text]; known {
+			addSyntaxVerdict(text, verdict)
+		}
+	}
+	syntaxVerdictsMutex.Unlock()
+	if known {
+		return verdict
+	}
+	verdict = findSyntaxError(text)
+	syntaxVerdictsMutex.Lock()
+	defer syntaxVerdictsMutex.Unlock()
+	addSyntaxVerdict(text, verdict)
+	return verdict
+}
+
+// addSyntaxVerdict adds a verdict to the current generation of syntaxVerdicts, retiring that generation first if it is
+// already full. syntaxVerdictsMutex must be held.
+func addSyntaxVerdict(text string, verdict *scriptError) {
+	if len(syntaxVerdicts) >= maximumCachedScriptPrograms {
+		oldSyntaxVerdicts = syntaxVerdicts
+		syntaxVerdicts = make(map[string]*scriptError, maximumCachedScriptPrograms)
+	}
+	syntaxVerdicts[text] = verdict
+}
+
+// findSyntaxError is scriptSyntaxError without the record of verdicts. A script that becomes a function is compiled as
+// compiledProgram compiles it, which reports its syntax errors; any other script, by evalSyntaxError.
+func findSyntaxError(text string) *scriptError {
+	var err error
+	if hasTopLevelReturn(text) {
+		_, err = compiledProgram(text)
+	} else {
+		err = evalSyntaxError(text)
+	}
+	if err == nil {
+		return nil
+	}
+	if scriptErr, ok := errors.AsType[*scriptError](err); ok {
+		return scriptErr
+	}
+	return &scriptError{script: text, message: err.Error(), at: -1}
+}
+
+// syntaxCheckStart is put ahead of a script that evalSyntaxError has compiled, so that none of the script runs. It ends
+// the line so that the script's first line, like the start of a source, may open with a `-->` comment; after a `;`, goja
+// lexes the next token the same whether a line ends between them or not.
+const syntaxCheckStart = "throw 0;\n"
+
+// evalSyntaxError returns the error the eval that runs a script that does not become a function raises compiling it, or
+// nil when it compiles. goja compiles the code a direct eval runs under declaration rules no other compile applies, so
+// the same eval compiles it here, on a pooled runtime, with syntaxCheckStart ahead of it. A hashbang, which only the
+// very start of a source may hold, becomes a line comment of the same length.
+func evalSyntaxError(text string) error {
+	checked := text
+	if strings.HasPrefix(checked, "#!") {
+		checked = "//" + checked[2:]
+	}
+	checked = syntaxCheckStart + checked
+	src, err := evalWrapperSource(checked)
+	if err != nil {
+		return err
+	}
+	prg, err := goja.Parse(scriptEvalWrapperName, src, parser.WithDisableSourceMaps)
+	if err != nil {
+		return err
+	}
+	program, err := goja.CompileAST(prg, true)
+	if err != nil {
+		return err
+	}
+	s, ok := vmPool.Get().(*scriptVM)
+	if !ok {
+		return errors.New("failed to get VM from pool")
+	}
+	reusable := false
+	defer func() {
+		if reusable && s.restoreGlobals() {
+			vmPool.Put(s)
+		}
+	}()
+	var scriptErr *scriptError
+	xos.SafeCall(func() {
+		_, err = s.runtime.RunProgram(program)
+		if ex, isEx := errors.AsType[*goja.Exception](err); isEx {
+			err = nil
+			// One raised at the eval call is from compiling the script; any other is that of syntaxCheckStart.
+			if stack := ex.Stack(); len(stack) != 0 && stack[0].SrcName() == scriptEvalWrapperName {
+				scriptErr = exceptionError(s.runtime, checked, ex)
+			}
+		}
+		reusable = true
+	}, func(panicErr error) { err = panicErr })
+	if scriptErr == nil {
+		return err
+	}
+	scriptErr.script = text
+	if scriptErr.at >= 0 {
+		scriptErr.at = max(scriptErr.at-len(syntaxCheckStart), 0)
+	}
+	return scriptErr
 }
 
 // globalResolveCache holds resolved results for scripts that have no associated entity. Unlike an entity's own
@@ -484,33 +609,93 @@ func mustSetMember(obj *goja.Object, name string, value any) {
 // ResolveText replaces each embedded <script>...</script> section in the text with the result of resolving it. An
 // error in a section gives its position in the whole text.
 func ResolveText(entity *Entity, selfProvider ScriptSelfProvider, text string) string {
-	result, _ := resolveText(entity, selfProvider, text)
+	return resolveFieldText(entity, selfProvider, text, nil)
+}
+
+// resolveFieldText is ResolveText for the text a field's scripts run in, positioning an error in the text the field
+// shows.
+func resolveFieldText(entity *Entity, selfProvider ScriptSelfProvider, text string, field *scriptField) string {
+	result, _ := resolveText(entity, selfProvider, text, field)
 	return result
 }
 
-// resolveText is ResolveText, also returning true when any section could not produce a result.
-func resolveText(entity *Entity, selfProvider ScriptSelfProvider, text string) (result string, failed bool) {
+// resolveText is resolveFieldText, also returning true when any section could not produce a result.
+func resolveText(entity *Entity, selfProvider ScriptSelfProvider, text string, field *scriptField) (result string,
+	failed bool,
+) {
+	result = replaceScriptSections(text, func(before, script string) string {
+		one, sectionFailed := resolveScriptAfter(entity, selfProvider, before, script, field)
+		failed = failed || sectionFailed
+		return one
+	})
+	return result, failed
+}
+
+// replaceScriptSections replaces each embedded <script>...</script> section in the text with what replace returns for
+// its script, which it is handed along with the text ahead of the script, so that a position in the script can be given
+// in the whole text.
+func replaceScriptSections(text string, replace func(before, script string) string) string {
 	// Most text holds no script, and the expression can't match any that doesn't hold the opening tag.
 	if !strings.Contains(text, scriptStart) {
-		return text, false
+		return text
 	}
 	matches := embeddedScriptRegex.FindAllStringIndex(text, -1)
 	if len(matches) == 0 {
-		return text, false
+		return text
 	}
 	var buffer strings.Builder
 	pos := 0
 	for _, match := range matches {
 		bodyStart := match[0] + len(scriptStart)
-		one, sectionFailed := resolveScriptAfter(entity, selfProvider, text[:bodyStart],
-			text[bodyStart:match[1]-len(scriptEnd)])
-		failed = failed || sectionFailed
 		buffer.WriteString(text[pos:match[0]])
-		buffer.WriteString(one)
+		buffer.WriteString(replace(text[:bodyStart], text[bodyStart:match[1]-len(scriptEnd)]))
 		pos = match[1]
 	}
 	buffer.WriteString(text[pos:])
-	return buffer.String(), failed
+	return buffer.String()
+}
+
+// textFieldScripts returns what the script sections of a text field are resolved with: the text, along with the
+// entity, self and field that runWith gives. Text with no script section needs none of those, and finding them costs
+// an allocation and more for every row of every table, so runWith is only asked for when the text holds a section.
+func textFieldScripts(text string, runWith func() (*Entity, ScriptSelfProvider, *scriptField)) (entity *Entity,
+	self ScriptSelfProvider, result string, field *scriptField,
+) {
+	if strings.Contains(text, scriptStart) {
+		entity, self, field = runWith()
+	}
+	return entity, self, text, field
+}
+
+// scriptField is the text a script field shows, along with the replacements and links nameable.ApplyLinked applies to
+// it to make the text its scripts run in, so that an error can be positioned in the text shown.
+type scriptField struct {
+	shown        string
+	replacements map[string]string
+	links        map[string]string
+}
+
+// errorAt is errorAt for a script in the text the field's scripts run in, giving the position in the text the field
+// shows. A nil field shows the text its scripts run in.
+func (f *scriptField) errorAt(message string, at int, before, script string) string {
+	if f == nil || at < 0 {
+		return errorAt(message, at, before, script)
+	}
+	return message + " at " +
+		shownPosition(f.shown[:nameable.SourceOffset(f.shown, f.replacements, f.links, len(before)+at)])
+}
+
+// textScriptError returns what stopped each script section in the text from producing a result (see scriptProblem),
+// one per line and positioned in the whole text as the field shows it, or "" when nothing did.
+func textScriptError(entity *Entity, selfProvider ScriptSelfProvider, text string, field *scriptField) string {
+	var problems []string
+	replaceScriptSections(text, func(before, script string) string {
+		if _, problem := scriptProblem(entity, selfProvider, before, script, field); problem != "" {
+			problems = append(problems, problem)
+		}
+		return ""
+	})
+	return strings.Join(problems, "\n")
 }
 
 // ResolveToNumber resolves the text to a fixed-point number. Text that already parses as a number is used directly;
@@ -519,27 +704,46 @@ func ResolveToNumber(entity *Entity, selfProvider ScriptSelfProvider, text strin
 	return resolveScriptAs(entity, selfProvider, text, fxp.FromString, "number")
 }
 
+// NumberScriptError returns what stops the text from resolving to a number as ResolveToNumber resolves it, or "" when
+// nothing does. Without an entity, the script is only compiled, so only a syntax error is reported.
+func NumberScriptError(entity *Entity, selfProvider ScriptSelfProvider, text string) string {
+	return numberScriptError(entity, selfProvider, text, nil)
+}
+
+// numberScriptError is NumberScriptError for the text a field's scripts run in, positioning an error in the text the
+// field shows.
+func numberScriptError(entity *Entity, selfProvider ScriptSelfProvider, text string, field *scriptField) string {
+	return valueScriptError(entity, selfProvider, text, fxp.FromString,
+		i18n.Text("The script's result, %q, is not a number"), field)
+}
+
 // ResolveToWeight resolves the text to a weight, using defUnits for a value that carries no units. Text that already
 // parses as a weight is used directly; otherwise it is evaluated as Javascript and the result parsed as a weight,
 // yielding 0 if that fails.
 func ResolveToWeight(entity *Entity, selfProvider ScriptSelfProvider, text string, defUnits fxp.WeightUnit) fxp.Weight {
-	return resolveScriptAs(entity, selfProvider, text,
-		func(s string) (fxp.Weight, error) { return fxp.WeightFromString(s, defUnits) }, "weight")
+	return resolveScriptAs(entity, selfProvider, text, weightParser(defUnits), "weight")
 }
 
-// resolveScriptAs resolves the text to a T. Text that parse accepts as it stands is returned directly; otherwise it is
-// evaluated as Javascript and the result handed to parse. Empty text and a result that parse rejects yield the zero T,
-// the latter with an error logged unless logging is suppressed (see SuppressScriptResolveErrorLogging). kind names T
-// in that log message.
+// weightScriptError is numberScriptError for ResolveToWeight.
+func weightScriptError(entity *Entity, selfProvider ScriptSelfProvider, text string, defUnits fxp.WeightUnit,
+	field *scriptField,
+) string {
+	return valueScriptError(entity, selfProvider, text, weightParser(defUnits),
+		i18n.Text("The script's result, %q, is not a weight"), field)
+}
+
+// weightParser returns a parser of weights that uses defUnits for a value that carries no units.
+func weightParser(defUnits fxp.WeightUnit) func(string) (fxp.Weight, error) {
+	return func(s string) (fxp.Weight, error) { return fxp.WeightFromString(s, defUnits) }
+}
+
+// resolveScriptAs resolves the text to a T. Text that needs no script (see plainValue) is returned directly; otherwise
+// it is evaluated as Javascript and the result handed to parse. A result that parse rejects yields the zero T, with an
+// error logged unless logging is suppressed (see SuppressScriptResolveErrorLogging). kind names T in that log message.
 func resolveScriptAs[T any](entity *Entity, selfProvider ScriptSelfProvider, text string, parse func(string) (T, error),
 	kind string,
 ) T {
-	var zero T
-	trimmed := strings.TrimSpace(text)
-	if trimmed == "" {
-		return zero
-	}
-	if v, err := parse(trimmed); err == nil {
+	if v, ok := plainValue(text, parse); ok {
 		return v
 	}
 	result := ResolveScript(entity, selfProvider, text)
@@ -548,9 +752,65 @@ func resolveScriptAs[T any](entity *Entity, selfProvider ScriptSelfProvider, tex
 		if !scriptResolveErrorLoggingSuppressed() {
 			logScriptResolveFailure(kind, result, text)
 		}
+		var zero T
 		return zero
 	}
 	return v
+}
+
+// plainValue returns the T the text stands for without running it as a script: the zero T for blank text, or what
+// parse makes of the trimmed text. ok is false when the text has to be run as a script instead.
+func plainValue[T any](text string, parse func(string) (T, error)) (value T, ok bool) {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return value, true
+	}
+	if v, err := parse(trimmed); err == nil {
+		return v, true
+	}
+	return value, false
+}
+
+// valueScriptError returns what stops the text from resolving to a T as resolveScriptAs resolves it, or "" when nothing
+// does: what stopped its script from producing a result (see scriptProblem) or, when there is an entity to run it
+// against, a result that parse rejects, described by notA, a format that takes the result. A problem is positioned in
+// the text the field shows.
+func valueScriptError[T any](entity *Entity, selfProvider ScriptSelfProvider, text string,
+	parse func(string) (T, error), notA string, field *scriptField,
+) string {
+	if _, ok := plainValue(text, parse); ok {
+		return ""
+	}
+	result, problem := scriptProblem(entity, selfProvider, "", text, field)
+	if problem != "" || entity == nil {
+		return problem
+	}
+	if _, err := parse(result); err != nil {
+		return fmt.Sprintf(notA, result)
+	}
+	return ""
+}
+
+// scriptProblem returns the result of the script, which follows the text before it in the text the field's scripts run
+// in, and what stopped it from producing one, positioned in the text the field shows, or "" for the problem when
+// nothing did. This is the one place that decides what the checks of the script fields report. Without an entity, which
+// is how library items and settings are shown, the script is only compiled, so only a syntax error is reported and the
+// result is always "". With one, the script is resolved as the sheet resolves it, sharing the results the sheet caches,
+// so whatever stopped it is reported, a timeout or a reference too deep included.
+func scriptProblem(entity *Entity, selfProvider ScriptSelfProvider, before, script string,
+	field *scriptField,
+) (result, problem string) {
+	if entity == nil {
+		if err := scriptSyntaxError(script); err != nil {
+			return "", field.errorAt(err.message, err.at, before, script)
+		}
+		return "", ""
+	}
+	resolved := resolveScriptResult(entity, selfProvider, script)
+	if resolved.err {
+		return "", field.errorAt(resolved.text, resolved.at, before, script)
+	}
+	return resolved.text, ""
 }
 
 const maximumAllowedResolvingDepth = 20
@@ -687,17 +947,28 @@ func ResolveScript(entity *Entity, selfProvider ScriptSelfProvider, text string)
 // resolveScript is ResolveScript, also returning true when the text is a message describing why no result could be
 // produced rather than the script's result.
 func resolveScript(entity *Entity, selfProvider ScriptSelfProvider, text string) (result string, failed bool) {
-	return resolveScriptAfter(entity, selfProvider, "", text)
+	return resolveScriptAfter(entity, selfProvider, "", text, nil)
 }
 
-// resolveScriptAfter is resolveScript for a script shown after the given text, such as the text before a script
-// section, so that an error gives its position in the two together.
-func resolveScriptAfter(entity *Entity, selfProvider ScriptSelfProvider, before, text string) (string, bool) {
+// resolveScriptAfter is resolveScript for a script that follows the given text, such as the text before a script
+// section, in the text the field's scripts run in, so that an error gives its position in the text the field shows.
+func resolveScriptAfter(entity *Entity, selfProvider ScriptSelfProvider, before, text string,
+	field *scriptField,
+) (string, bool) {
 	resolved := resolveScriptResult(entity, selfProvider, text)
-	if resolved.err && resolved.at >= 0 {
-		return resolved.text + " at " + shownPosition(before+text[:resolved.at]), true
+	if resolved.err {
+		return field.errorAt(resolved.text, resolved.at, before, text), true
 	}
-	return resolved.text, resolved.err
+	return resolved.text, false
+}
+
+// errorAt returns the message of an error that arose at the byte offset at in the script, which is shown after the text
+// before it, followed by its position in the two together, or the message alone when at is negative.
+func errorAt(message string, at int, before, script string) string {
+	if at < 0 {
+		return message
+	}
+	return message + " at " + shownPosition(before+script[:at])
 }
 
 // resolveScriptResult is resolveScript, giving what the resolution produced.
@@ -804,10 +1075,7 @@ type scriptError struct {
 
 // Error implements error, giving the error's position in the script.
 func (e *scriptError) Error() string {
-	if e.at < 0 {
-		return e.message
-	}
-	return e.message + " at " + shownPosition(e.script[:e.at])
+	return errorAt(e.message, e.at, "", e.script)
 }
 
 // scriptUnconvertibleThrow stands in for the text of a value a script threw whose conversion to text threw in turn.
@@ -883,20 +1151,49 @@ func compileError(text string, start int, err error) error {
 
 // frameOffset returns the byte offset in the script text of the innermost of the stack's frames that lies in it, or -1
 // when none does. Those are the frames of the function the script became, if it became one, and otherwise those of the
-// eval that ran it; see compiledProgram.
+// eval that ran it; see compiledProgram. goja gives the code the script hands to an eval or Function the source name it
+// gives the script, so in the second case the outermost frame of that name is the script's, as is each one further in
+// up to the first that runs such code: one reached through a call of eval, which leaves a native frame unless the
+// script calls eval by name, or one of a function Function made, which goja names "anonymous".
 func frameOffset(text string, stack []goja.StackFrame) int {
-	for _, source := range []struct {
-		name  string
-		start int
-	}{{name: scriptFunctionSourceName, start: len(scriptFunctionStart)}, {name: scriptSourceName}} {
-		for i := range stack {
-			if stack[i].SrcName() == source.name {
-				pos := stack[i].Position()
-				return gojaOffset(text, pos.Line, pos.Column, source.start)
-			}
+	for i := range stack {
+		if stack[i].SrcName() == scriptFunctionSourceName {
+			pos := stack[i].Position()
+			return gojaOffset(text, pos.Line, pos.Column, len(scriptFunctionStart))
 		}
 	}
-	return -1
+	at := -1
+	for i := len(stack) - 1; i >= 0; i-- {
+		switch {
+		case stack[i].SrcName() != scriptSourceName:
+			if at >= 0 && stack[i].SrcName() == nativeSourceName && stack[i].FuncName() == "eval" {
+				return at
+			}
+		case at >= 0 && (stack[i].FuncName() == "anonymous" || callsEvalByName(text, at)):
+			return at
+		default:
+			pos := stack[i].Position()
+			at = gojaOffset(text, pos.Line, pos.Column, 0)
+		}
+	}
+	return at
+}
+
+// nativeSourceName is the source name goja gives the frame of a function implemented in Go.
+const nativeSourceName = "<native>"
+
+// callsEvalByName reports whether the byte offset in the script text, the position goja gives a frame that is making a
+// call, is that of the arguments of a call of eval by name, which runs the code it is handed as a direct eval.
+func callsEvalByName(text string, at int) bool {
+	if at >= len(text) || text[at] != '(' {
+		return false
+	}
+	before, found := strings.CutSuffix(strings.TrimRightFunc(text[:at], unicode.IsSpace), "eval")
+	if !found {
+		return false
+	}
+	r, _ := utf8.DecodeLastRuneInString(before)
+	return before == "" || (r != '.' && r != '_' && r != '$' && r != '\\' && !unicode.IsLetter(r) && !unicode.IsDigit(r))
 }
 
 // gojaOffset returns the byte offset in the script text of a position goja gives, clamped to the text. goja ends a line
@@ -937,15 +1234,25 @@ func shownPosition(text string) string {
 
 // lookupResolvedScript returns a previously resolved result for the given key. Entity-scoped results live in the
 // entity's own cache, only touched while recalculating that entity; entity-less results live in the package-global
-// cache and are read under globalResolveMutex.
+// cache and are read under globalResolveMutex, unless the calling goroutine is inside ResolveApart, which keeps them
+// apart, finding only an abandoned result there.
 func lookupResolvedScript(entity *Entity, key scriptResolveKey) (scriptResolveResult, bool) {
 	if entity != nil {
 		cached, exists := entity.scriptCache[key]
 		return cached, exists
 	}
+	apart := entitylessResultsApart()
+	if apart != nil {
+		if cached, exists := apart[key]; exists {
+			return cached, true
+		}
+	}
 	globalResolveMutex.Lock()
 	defer globalResolveMutex.Unlock()
 	cached, exists := globalResolveCache[key]
+	if apart != nil && !cached.abandoned {
+		return scriptResolveResult{}, false
+	}
 	return cached, exists
 }
 
@@ -955,9 +1262,72 @@ func storeResolvedScript(entity *Entity, key scriptResolveKey, result scriptReso
 		entity.scriptCache[key] = result
 		return
 	}
+	if apart := entitylessResultsApart(); apart != nil {
+		apart[key] = result
+		return
+	}
 	globalResolveMutex.Lock()
 	defer globalResolveMutex.Unlock()
 	globalResolveCache[key] = result
+}
+
+// ResolveApart returns what f returns, run with the results of the scripts it resolves kept apart from those resolved
+// otherwise, so that it neither finds those nor leaves its own for anything else to find. For an entity, all of its
+// caches are set aside while f runs (see Entity.DiscardCaches), so that whatever f reads is derived afresh and nothing
+// it derives is kept; without one, the results of the scripts resolved without one on the calling goroutine are kept
+// apart. Either way, a result recorded for a script that was stopped before it could produce one is still found, as a
+// recalculation finds it between its passes. An editor reads a copy of the item it edits that holds its pending changes
+// this way: the copy keeps the item's ID, which keys the results of the item's scripts along with their text.
+func ResolveApart[T any](entity *Entity, f func() T) T {
+	if entity != nil {
+		defer entity.setCachesAside()()
+	} else {
+		defer keepEntitylessResultsApart()()
+	}
+	return f()
+}
+
+// entitylessApart holds, by goroutine ID, the results of the scripts resolved without an entity on each goroutine
+// inside ResolveApart, which are kept from globalResolveCache, and entitylessApartScopes counts the ResolveApart calls
+// in progress that put them there, so that a resolution needn't look while there are none. An entry is only reached
+// from its own goroutine, but the map is reached from many, so access to it is guarded by entitylessApartMutex.
+var (
+	entitylessApartMutex  sync.Mutex
+	entitylessApart       = make(map[uint64]map[scriptResolveKey]scriptResolveResult)
+	entitylessApartScopes atomic.Int32
+)
+
+// keepEntitylessResultsApart keeps the results of the scripts resolved without an entity on the calling goroutine apart
+// from globalResolveCache, in a fresh set, until the returned func is called, which discards them.
+func keepEntitylessResultsApart() (restore func()) {
+	id := currentGoroutineID()
+	entitylessApartMutex.Lock()
+	outer := entitylessApart[id]
+	entitylessApart[id] = make(map[scriptResolveKey]scriptResolveResult)
+	entitylessApartMutex.Unlock()
+	entitylessApartScopes.Add(1)
+	return func() {
+		entitylessApartScopes.Add(-1)
+		entitylessApartMutex.Lock()
+		defer entitylessApartMutex.Unlock()
+		if outer != nil {
+			entitylessApart[id] = outer
+		} else {
+			delete(entitylessApart, id)
+		}
+	}
+}
+
+// entitylessResultsApart returns the results of the scripts resolved without an entity that are kept apart for the
+// calling goroutine, or nil when it is not inside ResolveApart.
+func entitylessResultsApart() map[scriptResolveKey]scriptResolveResult {
+	if entitylessApartScopes.Load() == 0 {
+		return nil
+	}
+	id := currentGoroutineID()
+	entitylessApartMutex.Lock()
+	defer entitylessApartMutex.Unlock()
+	return entitylessApart[id]
 }
 
 // scriptSourceName is the source name goja gives the code an eval runs, such as a script that compiledProgram does not
@@ -1005,12 +1375,11 @@ func compiledProgram(text string) (*goja.Program, error) {
 		start = len(scriptFunctionStart)
 		src = scriptFunctionStart + body + "\n})();"
 	} else {
-		jsBytes, err := jio.Marshal(text)
-		if err != nil {
-			return nil, fmt.Errorf("failed to marshal script text: %w", err)
+		var err error
+		if src, err = evalWrapperSource(text); err != nil {
+			return nil, err
 		}
 		name = scriptEvalWrapperName
-		src = "(function() { 'use strict'; return eval(" + string(jsBytes) + "); })();"
 	}
 	// Source maps are disabled as they are for the runtimes in the pool, since loading one reads a file or URL named by
 	// the script. The eval form always parses, as the text is a string literal there; a syntax error in a function-body
@@ -1024,6 +1393,15 @@ func compiledProgram(text string) (*goja.Program, error) {
 		return nil, compileError(text, start, err)
 	}
 	return storeCompiledProgram(text, program), nil
+}
+
+// evalWrapperSource returns the code that evals the script text; see compiledProgram.
+func evalWrapperSource(text string) (string, error) {
+	jsBytes, err := jio.Marshal(text)
+	if err != nil {
+		return "", fmt.Errorf("failed to marshal script text: %w", err)
+	}
+	return "(function() { 'use strict'; return eval(" + string(jsBytes) + "); })();", nil
 }
 
 // illegalReturnMessage is the message goja's parser gives a `return` found outside of any function.

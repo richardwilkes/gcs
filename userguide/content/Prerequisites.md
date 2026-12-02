@@ -182,7 +182,8 @@ Runs a custom script to check the prerequisite. See the [Scripting Guide](Script
 - The script's last value decides the result: `true` or empty text means the requirement is met; `false` means it
   isn't; any other text means it isn't, with that text shown as the reason.
 - When the item is on a character sheet, the result of running the script against the character is shown beneath the
-  script, updated as you type.
+  script, updated as you type. Elsewhere, such as in a library, the script isn't run, so only syntax errors are reported
+  there.
 - **Show line numbers in script fields** ![line numbers](images/icons/lineNumbers.svg), in the editor's toolbar, numbers
   the script's lines, so you can find the line an error names. See the [Scripting Guide](Scripting%20Guide).
 

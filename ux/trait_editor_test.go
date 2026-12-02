@@ -12,6 +12,7 @@ package ux
 import (
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/richardwilkes/gcs/v5/model/fxp"
@@ -143,6 +144,30 @@ func TestTraitEditorShowsTheAdjustedMaximumLevel(t *testing.T) {
 	maximum.SetText("3")
 	c.Equal("3", e.editorData.MaxLevels, "precondition: the field edits the maximum")
 	c.Equal("3", adjusted.String(), "the typed maximum")
+}
+
+// TestTraitEditorChecksTheNotesAsEdited verifies that the check of the notes of a trait on a sheet runs them on the
+// trait as edited rather than finding what the sheet last got from them, and leaves what the sheet gets from them
+// alone, also once the sheet's results have been discarded, as the editor's rebuild discards them.
+func TestTraitEditorChecksTheNotesAsEdited(t *testing.T) {
+	c := check.New(t)
+	entity := gurps.NewEntity()
+	trait := gurps.NewTrait(entity, nil, false)
+	trait.LocalNotes = "<script>self.tags[0].toUpperCase()</script>"
+	entity.Traits = append(entity.Traits, trait)
+	c.True(strings.HasPrefix(trait.Notes(), "TypeError"), "precondition: the sheet's notes fail without a tag")
+	e, content := buildEditorContent(nil, trait, initTraitEditor)
+	row, ok := panelBesideLabel(content, i18n.Text("Notes")).Self.(*scriptFieldRow)
+	if !ok {
+		t.Fatal("the trait editor must check its notes in a script field")
+	}
+	c.True(strings.HasPrefix(row.message, "TypeError"), "precondition: the check fails without a tag")
+	e.editorData.Tags = []string{"a"}
+	row.refresh()
+	c.Equal("", row.message, "the check reads the tag the edit adds")
+	entity.DiscardCaches()
+	row.refresh()
+	c.True(strings.HasPrefix(trait.Notes(), "TypeError"), "the sheet's notes still fail, as the trait has no tag")
 }
 
 // Both container and non-container traits offer the "Switched On" checkbox, since a container's modifiers can hold

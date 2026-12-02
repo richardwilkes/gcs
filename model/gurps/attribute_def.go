@@ -232,10 +232,42 @@ func (a *AttributeDef) BaseValue(attr *Attribute) fxp.Int {
 	if a.IsSeparator() {
 		return 0
 	}
-	if a.Type == attribute.Pool || a.Type == attribute.PoolRef {
-		defer attr.Entity.untouchedByThresholdsWhile()()
+	entity, self, text, leave := a.baseScript(attr)
+	defer leave()
+	return ResolveToNumber(entity, self, text)
+}
+
+// BaseScriptError returns what stops the base value's script from resolving to a number for the attribute, or "" when
+// nothing does. With no attribute, or one with no entity, only syntax errors are reported.
+func (a *AttributeDef) BaseScriptError(attr *Attribute) string {
+	if a.IsSeparator() {
+		return ""
 	}
-	return ResolveToNumber(attr.Entity, deferredNewScriptAttribute(attr), a.Base)
+	entity, self, text, leave := a.baseScript(attr)
+	defer leave()
+	return NumberScriptError(entity, self, text)
+}
+
+// baseScript returns what BaseValue resolves the base value with, having entered the view a pool's base is found in,
+// which leave leaves.
+func (a *AttributeDef) baseScript(attr *Attribute) (entity *Entity, self ScriptSelfProvider, text string,
+	leave func(),
+) {
+	entity, self = attributeScriptContext(attr)
+	leave = func() {}
+	if a.Type == attribute.Pool || a.Type == attribute.PoolRef {
+		leave = entity.untouchedByThresholdsWhile()
+	}
+	return entity, self, a.Base, leave
+}
+
+// attributeScriptContext returns the entity and self the scripts of the attribute's definition run with, which are none
+// for a nil attribute.
+func attributeScriptContext(attr *Attribute) (entity *Entity, self ScriptSelfProvider) {
+	if attr == nil {
+		return nil, ScriptSelfProvider{}
+	}
+	return attr.Entity, deferredNewScriptAttribute(attr)
 }
 
 // ComputeCost returns the point cost of value, reduced by the costReduction percentage plus any size modifier

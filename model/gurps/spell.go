@@ -324,9 +324,9 @@ func (s *Spell) Clone(from LibraryFile, owner DataOwner, parent *Spell, mode Clo
 		other = NewRitualMagicSpell(owner, parent, false)
 	} else {
 		other = NewSpell(owner, parent, s.Container())
-		other.SetOpen(s.IsOpen())
 	}
 	other.AdjustSource(from, s.SourcedID, mode)
+	other.SetOpen(s.IsOpen())
 	other.ThirdParty = s.ThirdParty
 	other.copyFrom(other, &s.SpellEditData, s.Container(), false, mode)
 	other.Granted = cloneGrantedBy(s.Granted, s, other)
@@ -460,6 +460,7 @@ func (s *Spell) CellData(columnID int, data *CellData) {
 		data.UnsatisfiedReason = s.UnsatisfiedReason
 		data.Tooltip = s.SecondaryText(func(option display.Option) bool { return option.Tooltip() })
 		data.TemplateInfo = s.TemplatePicker.String()
+		data.ScriptError = s.LocalNotesScriptError()
 	case SpellResistColumn:
 		if !s.Container() {
 			data.Type = cell.Text
@@ -1300,7 +1301,21 @@ func (s *Spell) TitleNotes() []string {
 
 // ResolveLocalNotes resolves the local notes, running any embedded scripts to get the final result.
 func (s *Spell) ResolveLocalNotes() string {
-	return ResolveText(EntityFromNode(s), deferredNewScriptSpell(s), s.LocalNotesWithReplacements())
+	return resolveFieldText(s.localNotesScripts())
+}
+
+// LocalNotesScriptError returns what stops the scripts in the local notes from producing a result, one per line, or ""
+// when nothing does. Without an entity, only syntax errors are reported.
+func (s *Spell) LocalNotesScriptError() string {
+	return textScriptError(s.localNotesScripts())
+}
+
+// localNotesScripts returns what ResolveLocalNotes resolves the scripts of the local notes with.
+func (s *Spell) localNotesScripts() (entity *Entity, self ScriptSelfProvider, text string, field *scriptField) {
+	return textFieldScripts(s.LocalNotesWithReplacements(), func() (*Entity, ScriptSelfProvider, *scriptField) {
+		return EntityFromNode(s), deferredNewScriptSpell(s),
+			&scriptField{shown: s.LocalNotes, replacements: s.Replacements}
+	})
 }
 
 // RawPoints returns the unadjusted points.

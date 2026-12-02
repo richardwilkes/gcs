@@ -28,6 +28,7 @@ Before trying the issue-specific fixes below, you may want to try these quick st
 - GCS is very slow to start
 - Character sheets appear smaller than expected
 - A trait, skill, or spell shows an unsatisfied prerequisite that the character meets
+- A value shows 0, or a note shows an error instead of its text
 - A file won't open, and GCS says it holds another kind of data
 
 ---
@@ -163,6 +164,27 @@ level from a default, and spell prerequisites only count spells from the same po
 2. Open the item's editor and check its **Prerequisites** section. When the item is on a character sheet, each
    requirement is marked as met or not met, with a tooltip explaining why. See [Prerequisites](Prerequisites).
 3. If the prerequisite is a script, the result of running it is shown beneath the script.
+
+---
+
+## Issue: A value shows 0, or a note shows an error instead of its text
+
+**Cause:** A script in the field failed, or, in a number field, returned something that isn't a number. A note or
+other text field shows the error in place of the script's result, and a number, weight, or damage field uses 0, or no
+dice, instead.
+
+**How to fix:**
+
+1. Hover over the **Script error(s)** tag on the item's row, or over the name of an attribute or point pool marked with
+   a warning ![warning](images/icons/exclamationTriangle.svg), to see which field failed and why.
+2. Open the item's editor, or the Attributes editor for an attribute or pool, and find the field whose label has the
+   warning. Hover over the label to read the error. The warning clears a moment after you fix the script.
+3. Turn on **Show line numbers in script fields** ![line numbers](images/icons/lineNumbers.svg) in the editor's
+   toolbar to find the position the error names: `3:5` is line 3, column 5.
+4. Add an item from a library or template to a character sheet to catch errors that show up only when its script
+   runs. Outside a sheet, only syntax errors are marked.
+
+See [Finding script errors](Scripting%20Guide#finding-script-errors) for more details.
 
 ---
 

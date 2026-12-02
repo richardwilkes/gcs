@@ -227,13 +227,49 @@ func (p *PoolThreshold) Clone() *PoolThreshold {
 // Threshold returns the threshold value for the given attribute, found without the features the pools' thresholds
 // hold, as the pool's base is; see AttributeDef.BaseValue.
 func (p *PoolThreshold) Threshold(attr *Attribute) fxp.Int {
-	defer attr.Entity.untouchedByThresholdsWhile()()
-	return ResolveToNumber(attr.Entity, deferredNewScriptAttribute(attr), p.Value)
+	entity, self, text, leave := p.thresholdScript(attr)
+	defer leave()
+	return ResolveToNumber(entity, self, text)
+}
+
+// ThresholdScriptError returns what stops the threshold value's script from resolving to a number for the attribute, or
+// "" when nothing does. With no attribute, or one with no entity, only syntax errors are reported.
+func (p *PoolThreshold) ThresholdScriptError(attr *Attribute) string {
+	entity, self, text, leave := p.thresholdScript(attr)
+	defer leave()
+	return NumberScriptError(entity, self, text)
+}
+
+// thresholdScript returns what Threshold resolves the threshold value with, having entered the view it is found in,
+// which leave leaves.
+func (p *PoolThreshold) thresholdScript(attr *Attribute) (entity *Entity, self ScriptSelfProvider, text string,
+	leave func(),
+) {
+	entity, self = attributeScriptContext(attr)
+	leave = entity.untouchedByThresholdsWhile()
+	return entity, self, p.Value, leave
 }
 
 // ResolveExplanation returns the explanation with any embedded scripts resolved.
 func (p *PoolThreshold) ResolveExplanation(attr *Attribute) string {
-	return ResolveText(attr.Entity, deferredNewScriptAttribute(attr), p.Explanation)
+	return resolveFieldText(p.explanationScripts(attr))
+}
+
+// ExplanationScriptError returns what stops the scripts in the explanation from producing a result for the attribute,
+// one per line, or "" when nothing does. With no attribute, or one with no entity, only syntax errors are reported.
+func (p *PoolThreshold) ExplanationScriptError(attr *Attribute) string {
+	return textScriptError(p.explanationScripts(attr))
+}
+
+// explanationScripts returns what ResolveExplanation resolves the scripts of the explanation with. The explanation
+// takes no replacements, so it is shown as its scripts run in it.
+func (p *PoolThreshold) explanationScripts(attr *Attribute) (entity *Entity, self ScriptSelfProvider, text string,
+	field *scriptField,
+) {
+	return textFieldScripts(p.Explanation, func() (*Entity, ScriptSelfProvider, *scriptField) {
+		attrEntity, attrSelf := attributeScriptContext(attr)
+		return attrEntity, attrSelf, nil
+	})
 }
 
 // Hash writes this object's contents into the hasher. The ID is left out, as it tells thresholds apart rather than

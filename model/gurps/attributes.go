@@ -55,6 +55,30 @@ func (e *Entity) MatchAttributesToDefs() {
 	}
 }
 
+// ResolveWithAttributeDefs returns what f returns for the attributes the entity would have were defs its attribute
+// definitions (see MatchAttributesToDefs), run with defs and those attributes, copies of its own, in place of its own,
+// and apart from the entity (see ResolveApart), so that nothing f derives from them is kept. The entity is left as it
+// was. The Attribute Settings check the scripts of the definitions they hold this way before they are applied.
+func ResolveWithAttributeDefs[T any](entity *Entity, defs *AttributeDefs, f func(attrs *Attributes) T) T {
+	return ResolveApart(entity, func() T {
+		savedDefs, savedAttrs := entity.SheetSettings.Attributes, entity.Attributes
+		defer func() { entity.SheetSettings.Attributes, entity.Attributes = savedDefs, savedAttrs }()
+		attrs := &Attributes{Set: make(map[string]*Attribute, len(defs.Set))}
+		for attrID, def := range defs.Set {
+			attr, exists := savedAttrs.Set[attrID]
+			if exists {
+				attr = attr.Clone(entity)
+				attr.Order = def.Order
+			} else {
+				attr = NewAttribute(entity, attrID, def.Order)
+			}
+			attrs.Set[attrID] = attr
+		}
+		entity.SheetSettings.Attributes, entity.Attributes = defs, attrs
+		return f(attrs)
+	})
+}
+
 // MarshalJSONTo implements json.MarshalerTo.
 func (a *Attributes) MarshalJSONTo(enc *jsontext.Encoder) error {
 	return json.MarshalEncode(enc, a.List())

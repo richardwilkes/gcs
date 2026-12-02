@@ -31,6 +31,8 @@ import (
 	"github.com/zeebo/xxh3"
 )
 
+var _ sheetFollower = &prereqPanel{}
+
 const (
 	maxPrereqQuantity = 9999
 	defaultWhenTL     = 3
@@ -52,7 +54,12 @@ type prereqPanel struct {
 	views            []prereqView
 	target           any
 	hash             uint64
-	ownerIsSpell     bool
+	// script is the script editor of the open row, when that row is a script's; see sheetChanged.
+	script *scriptEditor
+	// sheetChanges counts the changes to the sheet the panel has been told of, so that only the last of a burst of
+	// them has the statuses worked out again; see sheetChanged.
+	sheetChanges int
+	ownerIsSpell bool
 	// names, when set, gives the values of the nameable markers in the prerequisites (see withReplacementsFrom).
 	names nameable.Accesser
 	// headed has an empty root show its head, once a group type or tech level has been chosen for it. An empty list
@@ -157,6 +164,7 @@ func (p *prereqPanel) build() {
 		p.open = ""
 	}
 	p.views = p.views[:0]
+	p.script = nil
 	// Collapsed, the tree reads as one paragraph, which refresh keeps current; expanded, there is none.
 	if p.paragraph = p.addTitleBar(p.summary); p.paragraph != nil {
 		// The paragraph already describes the tree as it is, and there are no statuses to work out.
@@ -168,7 +176,8 @@ func (p *prereqPanel) build() {
 }
 
 // Sync implements Syncer. Statuses are worked out again only once the tree has gone unchanged for
-// scriptEvaluationDelay, since that runs its scripts, which would otherwise run on every keystroke.
+// scriptEvaluationDelay, since that runs its scripts, which would otherwise run on every keystroke. A change to the
+// sheet has them worked out again through sheetChanged.
 func (p *prereqPanel) Sync() {
 	hash := gurps.Hash64(p.tree())
 	if hash == p.hash {
@@ -177,6 +186,22 @@ func (p *prereqPanel) Sync() {
 	unison.InvokeTaskAfter(func() {
 		if hash == gurps.Hash64(p.tree()) && hash != p.hash {
 			p.refresh()
+		}
+	}, scriptEvaluationDelay)
+}
+
+// sheetChanged implements sheetFollower. The statuses, the sentences and the open script's result are worked out
+// against the sheet, so they are worked out again once it has gone unchanged for scriptEvaluationDelay, as Sync has the
+// statuses and sentences worked out again once the tree has.
+func (p *prereqPanel) sheetChanged() {
+	p.sheetChanges++
+	changes := p.sheetChanges
+	unison.InvokeTaskAfter(func() {
+		if changes == p.sheetChanges {
+			p.refresh()
+			if p.script != nil {
+				p.script.evaluate(p.script.field.CurrentValue())
+			}
 		}
 	}, scriptEvaluationDelay)
 }
@@ -630,6 +655,7 @@ func (p *prereqPanel) editor(pr gurps.Prereq, path string) *unison.Panel {
 		e.field.SetLayoutData(&unison.FlexLayoutData{HAlign: align.Fill, HGrab: true})
 		e.field.withoutUndo()
 		box.AddChild(e)
+		p.script = e
 	default:
 	}
 	if len(chips.Children()) != 0 {
@@ -668,22 +694,27 @@ func (p *prereqPanel) scriptOptions(pr *gurps.ScriptPrereq) *scriptEditorOptions
 		Hint:   i18n.Text("Tab indents. Esc closes."),
 		Footer: i18n.Text("The script's last value decides: true or empty text means met; false means not met; any other text means not met, with that text as the reason."),
 	}
-	if p.entity != nil {
-		opts.Evaluate = func(script string) (gurps.CheckResult, string) {
-			one := *pr
-			one.Script = script
-			status, reason := one.Evaluate(p.entity, p.exclude())
-			reason = strings.TrimSpace(reason)
-			switch {
-			case status == gurps.CheckMet:
-				return status, i18n.Text("Passed")
-			case status == gurps.CheckFailed:
-				return status, i18n.Text("Couldn't run: %s", reason)
-			case reason == "":
-				return status, i18n.Text("Failed")
-			default:
-				return status, i18n.Text("Failed: %s", reason)
+	opts.Evaluate = func(script string) (gurps.CheckResult, string) {
+		one := *pr
+		one.Script = script
+		if p.entity == nil {
+			// With no sheet to run it against, the script can only be compiled.
+			if problem := one.SyntaxError(p.exclude()); problem != "" {
+				return gurps.CheckFailed, i18n.Text("Couldn't run: %s", strings.TrimSpace(problem))
 			}
+			return gurps.CheckSkipped, i18n.Text("No syntax errors. It runs only on a character sheet.")
+		}
+		status, reason := one.Evaluate(p.entity, p.exclude())
+		reason = strings.TrimSpace(reason)
+		switch {
+		case status == gurps.CheckMet:
+			return status, i18n.Text("Passed")
+		case status == gurps.CheckFailed:
+			return status, i18n.Text("Couldn't run: %s", reason)
+		case reason == "":
+			return status, i18n.Text("Failed")
+		default:
+			return status, i18n.Text("Failed: %s", reason)
 		}
 	}
 	return opts

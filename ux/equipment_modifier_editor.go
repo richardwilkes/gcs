@@ -29,15 +29,19 @@ func EditEquipmentModifier(owner Rebuildable, modifier *gurps.EquipmentModifier)
 }
 
 func initEquipmentModifierEditor(e *editor[*gurps.EquipmentModifier, *gurps.EquipmentModifierEditData], content *unison.Panel) func() {
+	notesCheck := func() string {
+		return readApart(equipmentModifierWithOverlay(e.target, e.editorData),
+			(*gurps.EquipmentModifier).LocalNotesScriptError)
+	}
 	if e.target.Container() {
 		initModifierContainerEditor(content, &e.editorData.EquipmentModifierSyncData,
-			&e.editorData.ModifierContainerSyncData, e.pageRefHighlight)
+			&e.editorData.ModifierContainerSyncData, e.pageRefHighlight, notesCheck)
 		return nil
 	}
 	addNameLabelAndField(content, &e.editorData.Name)
 	addModifierShowInTitleCheckBox(content, &e.editorData.ShowInTitle)
 	addLabelAndStringField(content, i18n.Text("Tech Level"), gurps.TechLevelInfo(), &e.editorData.TechLevel)
-	addNotesLabelAndField(content, &e.editorData.LocalNotes)
+	addNotesLabelAndField(content, &e.editorData.LocalNotes, notesCheck)
 	addModifierNotesCheckBoxes(content, &e.editorData.HideNotes, &e.editorData.ShowNotesOnWeapon)
 	addVTTNotesLabelAndField(content, &e.editorData.VTTNotes)
 	content.AddChild(unison.NewPanel())
@@ -62,6 +66,15 @@ func initEquipmentModifierEditor(e *editor[*gurps.EquipmentModifier, *gurps.Equi
 	e.rangedWeapons = newWeaponsPanel(e, e.target, false, &e.editorData.Weapons)
 	content.AddChild(e.rangedWeapons)
 	return nil
+}
+
+// equipmentModifierWithOverlay returns a copy of the modifier with the editor's working data applied. Unlike a Clone,
+// the copy keeps the modifier's link to its equipment, which its scripts reach as self.attachedTo. It keeps the
+// modifier's ID too, so whatever runs its scripts reads it through readApart.
+func equipmentModifierWithOverlay(e *gurps.EquipmentModifier, overlay *gurps.EquipmentModifierEditData) *gurps.EquipmentModifier {
+	clone := *e
+	clone.EquipmentModifierEditData = *overlay
+	return &clone
 }
 
 // equipmentModifierOwnerNameables returns the equipment the modifier belongs to, as the nameables panel of the

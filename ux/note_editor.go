@@ -77,20 +77,14 @@ func initNoteEditor(e *editor[*gurps.Note, *gurps.NoteEditData], content *unison
 	})
 	label.SetBorder(unison.NewEmptyBorder(geom.Insets{Top: 3}))
 	content.AddChild(label)
-	field := addScriptField(content, nil, "", labelText,
+	field := addScriptField(content, label, nil, "", labelText,
 		i18n.Text("These notes will be interpreted as markdown and may also have scripts embedded in them by wrapping each script in <script>your script goes here</script> tags."),
 		func() string { return e.editorData.MarkDown },
 		func(value string) {
 			e.editorData.MarkDown = value
-			// The preview resolves the markdown—including any embedded scripts—on every keystroke, so the script is
-			// frequently incomplete. Suppress the error logging that resolving such partial scripts would produce.
-			gurps.SuppressScriptResolveErrorLogging(func() {
-				markdown.SetContent(gurps.ResolveText(gurps.EntityFromNode(e.target), gurps.ScriptSelfProvider{}, value),
-					0)
-			})
-			content.MarkForLayoutAndRedraw()
 			MarkModified(content)
-		}, true)
+		},
+		func() string { return readApart(e.editedInPlace(), (*gurps.Note).TextScriptError) }, true)
 	field.Font = &unison.DynamicFont{
 		Resolver: func() unison.FontDescriptor {
 			fd := unison.MonospacedFont.Font.Descriptor()
@@ -128,8 +122,16 @@ func initNoteEditor(e *editor[*gurps.Note, *gurps.NoteEditData], content *unison
 	// A document is not named by the label before it the way a field is, so the preview is pointed at its heading
 	// outright: on the platforms where a screen reader's cursor moves into a document, that is what it is announced as.
 	markdown.Accessibility.LabeledBy = label
-	markdown.SetContent(gurps.ResolveText(gurps.EntityFromNode(e.target), gurps.ScriptSelfProvider{},
-		e.editorData.MarkDown), 0)
+	markdown.SetContent(readApart(e.editedInPlace(), (*gurps.Note).String), 0)
 	content.AddChild(markdown)
-	return nil
+	// The preview resolves the note as the sheet does, embedded scripts included, so it is refreshed on every change to
+	// the editor's data, such as Set Substitutions, not only on those to the notes, and on every change to the sheet.
+	// The editor's MarkModified and SheetChanged, which call this, suppress the error logging that resolving a script
+	// still being typed would produce.
+	refresh := func() {
+		markdown.SetContent(readApart(e.editedInPlace(), (*gurps.Note).String), 0)
+		content.MarkForLayoutAndRedraw()
+	}
+	e.sheetChangedCallback = refresh
+	return refresh
 }

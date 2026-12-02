@@ -32,7 +32,8 @@ func initSpellEditor(e *editor[*gurps.Spell, *gurps.SpellEditData], content *uni
 	_, ownerIsTemplate := owner.(*Template)
 	entity := gurps.EntityFromNode(e.target)
 	addNameLabelAndField(content, &e.editorData.Name)
-	addNotesLabelAndField(content, &e.editorData.LocalNotes)
+	addNotesLabelAndField(content, &e.editorData.LocalNotes,
+		func() string { return readApart(e.editedInPlace(), (*gurps.Spell).LocalNotesScriptError) })
 	// A choice container dissolves into the options chosen from it when the template is applied, so it has no use for
 	// the VTT notes or tags, which only matter to a spell that reaches a sheet.
 	choice := gurps.IsTemplateChoiceContainer(e.target)

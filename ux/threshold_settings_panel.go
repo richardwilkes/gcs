@@ -66,6 +66,9 @@ func (p *thresholdSettingsPanel) createContent() *unison.Panel {
 	})
 
 	mgr := p.pool.dockable.targetMgr
+	check := func(script func(attr *gurps.Attribute) string) string {
+		return p.pool.dockable.checkScript(p.pool.def.DefID, script)
+	}
 	field := addLabelAndTargetedStringField(content, mgr, p.threshold.KeyPrefix+"state", i18n.Text("State"),
 		i18n.Text("A short description of the threshold state"), prototypeMinIDWidth,
 		func() string { return p.threshold.State },
@@ -74,7 +77,8 @@ func (p *thresholdSettingsPanel) createContent() *unison.Panel {
 	addLabelAndScriptField(content, mgr, p.threshold.KeyPrefix+"threshold", i18n.Text("Threshold"),
 		i18n.Text("The value where the threshold takes effect, which may be a number or a script expression"),
 		func() string { return p.threshold.Value },
-		func(s string) { p.threshold.Value = s }, false)
+		func(s string) { p.threshold.Value = s },
+		func() string { return check(p.threshold.ThresholdScriptError) }, false)
 	content.AddChild(p.createFeatures())
 	addLabelAndScriptField(content, mgr, p.threshold.KeyPrefix+"explanation", i18n.Text("Explanation"),
 		i18n.Text("An explanation of the effects of the threshold state. This field will be interpreted as markdown and may have scripts embedded in it by wrapping each script in <script>your script goes here</script> tags."),
@@ -83,7 +87,8 @@ func (p *thresholdSettingsPanel) createContent() *unison.Panel {
 			p.threshold.Explanation = value
 			content.MarkForLayoutAndRedraw()
 			MarkModified(content)
-		}, true)
+		},
+		func() string { return check(p.threshold.ExplanationScriptError) }, true)
 
 	return content
 }

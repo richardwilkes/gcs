@@ -597,6 +597,7 @@ func (e *Equipment) CellData(columnID int, data *CellData) {
 		data.Tooltip = e.SecondaryText(func(option display.Option) bool { return option.Tooltip() })
 		data.TemplateInfo = e.TemplatePicker.String()
 		data.Grants = EntityFromNode(e).grantSummary(e)
+		data.ScriptError = e.scriptError()
 	case EquipmentTLColumn:
 		data.Type = cell.Text
 		data.Primary = e.TechLevel
@@ -651,6 +652,23 @@ func (e *Equipment) CellData(columnID int, data *CellData) {
 			}
 		}
 	}
+}
+
+// scriptError returns what stops the scripts of the equipment's notes, value and weight, and those in the notes of the
+// modifiers in effect on it, from producing a result, one per line, each led by the name of its field. A field's name
+// is only looked up when it has something to report, since this runs for every row.
+func (e *Equipment) scriptError() string {
+	var lines []string
+	if problem := e.LocalNotesScriptError(); problem != "" {
+		lines = appendScriptError(lines, i18n.Text("Notes"), problem)
+	}
+	if problem := e.BaseValueScriptError(); problem != "" {
+		lines = appendScriptError(lines, i18n.Text("Value"), problem)
+	}
+	if problem := e.BaseWeightScriptError(); problem != "" {
+		lines = appendScriptError(lines, i18n.Text("Weight"), problem)
+	}
+	return strings.Join(appendModifierNotesScriptErrors(lines, e.Modifiers, nil), "\n")
 }
 
 // ReallyEquipped returns true if this equipment is enabled, equipped and has a quantity > 0 and all of its parents do
@@ -796,12 +814,26 @@ func (e *Equipment) titleNotes(before bool) []string {
 
 // ResolveLocalNotes resolves the local notes, running any embedded scripts to get the final result.
 func (e *Equipment) ResolveLocalNotes() string {
-	return ResolveText(EntityFromNode(e), deferredNewScriptEquipment(e), e.LocalNotesWithReplacements())
+	return resolveFieldText(e.localNotesScripts())
 }
 
-// Notes returns the local notes.
+// LocalNotesScriptError returns what stops the scripts in the local notes from producing a result, one per line, or ""
+// when nothing does. Without an entity, only syntax errors are reported.
+func (e *Equipment) LocalNotesScriptError() string {
+	return textScriptError(e.localNotesScripts())
+}
+
+// localNotesScripts returns what ResolveLocalNotes resolves the scripts of the local notes with.
+func (e *Equipment) localNotesScripts() (entity *Entity, self ScriptSelfProvider, text string, field *scriptField) {
+	return textFieldScripts(e.LocalNotesWithReplacements(), func() (*Entity, ScriptSelfProvider, *scriptField) {
+		return EntityFromNode(e), deferredNewScriptEquipment(e),
+			&scriptField{shown: e.LocalNotes, replacements: e.Replacements}
+	})
+}
+
+// Notes returns the resolved local notes.
 func (e *Equipment) Notes() string {
-	return e.LocalNotesWithReplacements()
+	return e.ResolveLocalNotes()
 }
 
 // ActiveFeatures returns the features of this equipment that currently take effect, i.e. all of them except any
@@ -916,8 +948,19 @@ func (e *Equipment) BaseValueWithReplacements() string {
 
 // ResolvedBaseValue resolves the base value, running any embedded scripts to get the final result.
 func (e *Equipment) ResolvedBaseValue() fxp.Int {
-	return ResolveToNumber(EntityFromNode(e), deferredNewScriptEquipment(e), e.BaseValueWithReplacements()).
-		Min(fxp.Max - 1).Max(0)
+	return ResolveToNumber(e.baseValueScript()).Min(fxp.Max - 1).Max(0)
+}
+
+// BaseValueScriptError returns what stops the base value's script from resolving to a number, or "" when nothing does.
+// Without an entity, only syntax errors are reported.
+func (e *Equipment) BaseValueScriptError() string {
+	entity, self, text := e.baseValueScript()
+	return numberScriptError(entity, self, text, &scriptField{shown: e.BaseValue, replacements: e.Replacements})
+}
+
+// baseValueScript returns what ResolvedBaseValue resolves the base value with.
+func (e *Equipment) baseValueScript() (entity *Entity, self ScriptSelfProvider, text string) {
+	return EntityFromNode(e), deferredNewScriptEquipment(e), e.BaseValueWithReplacements()
 }
 
 // AdjustedValue returns the value after adjustments for any modifiers. Does not include the value of children. An open
@@ -948,9 +991,22 @@ func (e *Equipment) BaseWeightWithReplacements() string {
 
 // ResolvedBaseWeight resolves the base weight, running any embedded scripts to get the final result.
 func (e *Equipment) ResolvedBaseWeight() fxp.Weight {
-	entity := EntityFromNode(e)
-	return ResolveToWeight(entity, deferredNewScriptEquipment(e), e.BaseWeightWithReplacements(),
-		SheetSettingsFor(entity).DefaultWeightUnits)
+	return ResolveToWeight(e.baseWeightScript())
+}
+
+// BaseWeightScriptError returns what stops the base weight's script from resolving to a weight, or "" when nothing
+// does. Without an entity, only syntax errors are reported.
+func (e *Equipment) BaseWeightScriptError() string {
+	entity, self, text, defUnits := e.baseWeightScript()
+	return weightScriptError(entity, self, text, defUnits,
+		&scriptField{shown: e.BaseWeight, replacements: e.Replacements})
+}
+
+// baseWeightScript returns what ResolvedBaseWeight resolves the base weight with.
+func (e *Equipment) baseWeightScript() (entity *Entity, self ScriptSelfProvider, text string, defUnits fxp.WeightUnit) {
+	entity = EntityFromNode(e)
+	return entity, deferredNewScriptEquipment(e), e.BaseWeightWithReplacements(),
+		SheetSettingsFor(entity).DefaultWeightUnits
 }
 
 // AdjustedWeight returns the weight after adjustments for any modifiers. Does not include the weight of children. An

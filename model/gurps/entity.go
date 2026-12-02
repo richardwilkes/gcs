@@ -135,35 +135,24 @@ type Entity struct {
 	DodgeBonus            fxp.Int
 	// MoveBonus is the total of the bonuses the items in effect give Move while the sheet defines no move attribute;
 	// see Move.
-	MoveBonus                      fxp.Int
-	ParryBonus                     fxp.Int
-	ParryBonusTooltip              string
-	BlockBonus                     fxp.Int
-	BlockBonusTooltip              string
-	srcMatcher                     *SrcMatcher
-	features                       features
-	grantPlans                     []grantPlan
-	idleGrantPlans                 []grantPlan
-	grantHolders                   []grantHolder
-	grantCarriersJudged            bool
-	variableResolverExclusions     map[string]bool
-	skillResolverExclusions        map[string]bool
-	scriptCache                    map[scriptResolveKey]scriptResolveResult // not safe for concurrent use
-	scriptResolvingDepth           int
-	abandonedScripts               int64
-	variableCache                  map[string]string
-	basicLiftCache                 fxp.Weight
-	encumbranceLevelCache          encumbrance.Level
-	encumbranceLevelForSkillsCache encumbrance.Level
-	weaponMemos                    map[*Weapon]*weaponMemo
-	weaponResolutions              int  // The memoized weapon resolutions in progress; see resolveSlot
-	circularWeaponResolution       bool // Whether one of them came back around to a slot still being resolved
-	weightCarriedCache             [2]fxp.Weight
-	weightCarriedCached            [2]bool
-	weaponLists                    [8][]*Weapon // Indexed by weaponListIndex
-	weaponListsCached              uint8        // Bit i set when weaponLists[i] is current
-	derivedGeneration              uint64
-	recalculating                  int
+	MoveBonus           fxp.Int
+	ParryBonus          fxp.Int
+	ParryBonusTooltip   string
+	BlockBonus          fxp.Int
+	BlockBonusTooltip   string
+	srcMatcher          *SrcMatcher
+	features            features
+	grantPlans          []grantPlan
+	idleGrantPlans      []grantPlan
+	grantHolders        []grantHolder
+	grantCarriersJudged bool
+	derivedCaches
+	scriptResolvingDepth     int
+	abandonedScripts         int64
+	weaponResolutions        int  // The memoized weapon resolutions in progress; see resolveSlot
+	circularWeaponResolution bool // Whether one of them came back around to a slot still being resolved
+	derivedGeneration        uint64
+	recalculating            int
 	// unsettled records that the last recalculation found data that never settles (see Recalculate), so that it is
 	// logged once rather than on every edit.
 	unsettled bool
@@ -214,11 +203,6 @@ type Entity struct {
 	// rests on the level of one of them; see capLevel and passOver. It guards the call stack rather than caching
 	// anything, so discardCaches leaves it alone.
 	levelCapsResolving map[any]bool
-	// levelCapMemo holds what the references of the level caps resolved to during the recalculation pass in progress,
-	// by reference and the view it was resolved with, when nothing matched while it was, at any depth, was passed over
-	// for resolving before it began; see ReferenceLevelCap.resolve. It is cleared with the other caches at the start of
-	// each pass, and before and after each round in which applyGrants applies the grants; see Entity.applyGrants.
-	levelCapMemo map[levelCapMemoKey]levelCapMemoEntry
 	// levelCapCandidates points at the list of the items matched while the innermost reference of the level caps being
 	// resolved during a recalculation pass is, by it or by any reference resolved for it, or is nil when none is; see
 	// ReferenceLevelCap.resolve.
@@ -273,6 +257,27 @@ type Entity struct {
 	// all of those features meanwhile, while the values the previous pass recorded hold what those it found did; see
 	// thresholdFeaturesLeftOut. It guards the call stack, so discardCaches leaves it alone.
 	thresholdsBeingFound bool
+}
+
+// derivedCaches holds what Entity.discardCaches discards, so that setCachesAside can set all of it aside at once.
+type derivedCaches struct {
+	variableResolverExclusions     map[string]bool
+	skillResolverExclusions        map[string]bool
+	scriptCache                    map[scriptResolveKey]scriptResolveResult // not safe for concurrent use
+	variableCache                  map[string]string
+	basicLiftCache                 fxp.Weight
+	encumbranceLevelCache          encumbrance.Level
+	encumbranceLevelForSkillsCache encumbrance.Level
+	weaponMemos                    map[*Weapon]*weaponMemo
+	weightCarriedCache             [2]fxp.Weight
+	weightCarriedCached            [2]bool
+	weaponLists                    [8][]*Weapon // Indexed by weaponListIndex
+	weaponListsCached              uint8        // Bit i set when weaponLists[i] is current
+	// levelCapMemo holds what the references of the level caps resolved to during the recalculation pass in progress,
+	// by reference and the view it was resolved with, when nothing matched while it was, at any depth, was passed over
+	// for resolving before it began; see ReferenceLevelCap.resolve. It is cleared with the other caches at the start of
+	// each pass, and before and after each round in which applyGrants applies the grants; see Entity.applyGrants.
+	levelCapMemo map[levelCapMemoKey]levelCapMemoEntry
 }
 
 // atBaseWhile enters a computation at base and returns what leaves it. Such a computation sees the sheet without what
@@ -521,9 +526,10 @@ func (e *Entity) DiscardCaches() {
 }
 
 // DerivedStateGeneration returns a number that changes with every recalculation and every discarding of the caches,
-// and at no other time. Anything that caches what it derives from the entity can key its cache on this, but like the
-// entity's own caches (see DiscardCaches), it then sees a change to the data only once one of those follows it. That
-// holds for derived values updated outside a recalculation too, such as the level Skill.SetRawPoints sets.
+// setting them aside for ResolveApart and putting them back included, and at no other time. Anything that caches what
+// it derives from the entity can key its cache on this, but like the entity's own caches (see DiscardCaches), it then
+// sees a change to the data only once one of those follows it. That holds for derived values updated outside a
+// recalculation too, such as the level Skill.SetRawPoints sets.
 func (e *Entity) DerivedStateGeneration() uint64 {
 	return e.derivedGeneration
 }
@@ -562,8 +568,6 @@ func (e *Entity) ClearProfileReadByScript() {
 // Spell.UpdateLevel keep what was there rather than record a level computed from a stand-in, and the passes settle
 // with that level in place.
 func (e *Entity) discardCaches(keepAbandonedScripts bool) {
-	e.variableResolverExclusions = make(map[string]bool)
-	e.skillResolverExclusions = make(map[string]bool)
 	scriptCache := make(map[scriptResolveKey]scriptResolveResult)
 	if keepAbandonedScripts {
 		for key, result := range e.scriptCache {
@@ -572,17 +576,29 @@ func (e *Entity) discardCaches(keepAbandonedScripts bool) {
 			}
 		}
 	}
-	e.scriptCache = scriptCache
-	e.variableCache = make(map[string]string)
-	e.basicLiftCache = -1
-	e.encumbranceLevelCache = encumbrance.LastLevel + 1
-	e.encumbranceLevelForSkillsCache = encumbrance.LastLevel + 1
-	e.weaponMemos = nil
-	e.weaponLists = [8][]*Weapon{}
-	e.weaponListsCached = 0
-	e.weightCarriedCached = [2]bool{}
-	e.levelCapMemo = nil
+	e.derivedCaches = derivedCaches{
+		variableResolverExclusions:     make(map[string]bool),
+		skillResolverExclusions:        make(map[string]bool),
+		scriptCache:                    scriptCache,
+		variableCache:                  make(map[string]string),
+		basicLiftCache:                 -1,
+		encumbranceLevelCache:          encumbrance.LastLevel + 1,
+		encumbranceLevelForSkillsCache: encumbrance.LastLevel + 1,
+	}
 	e.derivedGeneration++
+}
+
+// setCachesAside sets the caches aside, leaving the entity with fresh ones that hold only the results recorded for
+// scripts that were stopped before they could produce an answer, as discardCaches leaves them between the passes of a
+// recalculation, and returns what puts them back. Whatever is derived in between is discarded then, and the generation
+// moves on both times (see DerivedStateGeneration), so that nothing cached against it in between is read afterward.
+func (e *Entity) setCachesAside() (restore func()) {
+	saved := e.derivedCaches
+	e.discardCaches(true)
+	return func() {
+		e.derivedCaches = saved
+		e.derivedGeneration++
+	}
 }
 
 // maxRecalculationPasses caps the passes one round of recalculation makes before concluding that the sheet's data will

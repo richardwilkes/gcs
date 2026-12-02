@@ -630,6 +630,7 @@ func (t *Trait) CellData(columnID int, data *CellData) {
 				strings.ReplaceAll(overrideTooltip.String(), "\n", "\n- "), data.Tooltip)
 		}
 		data.TemplateInfo = t.TemplatePicker.String()
+		data.ScriptError = t.scriptError()
 		if t.Container() {
 			data.InlineTag = t.ContainerType.AltString()
 			if t.ContainerType == container.AlternativeAbilities {
@@ -669,6 +670,20 @@ func (t *Trait) CellData(columnID int, data *CellData) {
 			// switch either way; the dimming is purely visual.
 		}
 	}
+}
+
+// scriptError returns what stops the scripts of the trait's notes and maximum level, and those in the notes of the
+// modifiers in effect on it, from producing a result, one per line, each led by the name of its field. A field's name
+// is only looked up when it has something to report, since this runs for every row.
+func (t *Trait) scriptError() string {
+	var lines []string
+	if problem := t.LocalNotesScriptError(); problem != "" {
+		lines = appendScriptError(lines, i18n.Text("Notes"), problem)
+	}
+	if problem := t.MaxLevelsScriptError(); problem != "" {
+		lines = appendScriptError(lines, i18n.Text("Maximum Level"), problem)
+	}
+	return strings.Join(appendModifierNotesScriptErrors(lines, t.Modifiers, nil), "\n")
 }
 
 // Depth returns the number of parents this node has.
@@ -766,7 +781,7 @@ func (t *Trait) ResolvedMaxLevels() fxp.Int {
 	}
 	base := fxp.Int(0)
 	if strings.TrimSpace(t.MaxLevels) != "" {
-		base = ResolveToNumber(EntityFromNode(t), deferredNewScriptTrait(t), t.MaxLevels)
+		base = ResolveToNumber(t.maxLevelsScript())
 	}
 	// The level driving a per-level bonus comes from the node the bonus is attached to, matching how
 	// Entity.processFeatures assigns the leveled owner for trait and trait modifier features.
@@ -782,6 +797,20 @@ func (t *Trait) ResolvedMaxLevels() fxp.Int {
 		}
 	}
 	return adj.apply(base)
+}
+
+// MaxLevelsScriptError returns what stops the maximum level's script from resolving to a number, or "" when nothing
+// does or ResolvedMaxLevels doesn't consult it. Without an entity, only syntax errors are reported.
+func (t *Trait) MaxLevelsScriptError() string {
+	if !t.IsLeveled() || strings.TrimSpace(t.MaxLevels) == "" {
+		return ""
+	}
+	return NumberScriptError(t.maxLevelsScript())
+}
+
+// maxLevelsScript returns what ResolvedMaxLevels resolves the maximum level with.
+func (t *Trait) maxLevelsScript() (entity *Entity, self ScriptSelfProvider, text string) {
+	return EntityFromNode(t), deferredNewScriptTrait(t), t.MaxLevels
 }
 
 // AdjustedPoints returns the total points, taking levels and modifiers into account. Something presenting a choice
@@ -1262,7 +1291,21 @@ func (t *Trait) Notes() string {
 
 // ResolveLocalNotes resolves the local notes, running any embedded scripts to get the final result.
 func (t *Trait) ResolveLocalNotes() string {
-	return ResolveText(EntityFromNode(t), deferredNewScriptTrait(t), t.LocalNotesWithReplacements())
+	return resolveFieldText(t.localNotesScripts())
+}
+
+// LocalNotesScriptError returns what stops the scripts in the local notes from producing a result, one per line, or ""
+// when nothing does. Without an entity, only syntax errors are reported.
+func (t *Trait) LocalNotesScriptError() string {
+	return textScriptError(t.localNotesScripts())
+}
+
+// localNotesScripts returns what ResolveLocalNotes resolves the scripts of the local notes with.
+func (t *Trait) localNotesScripts() (entity *Entity, self ScriptSelfProvider, text string, field *scriptField) {
+	return textFieldScripts(t.LocalNotesWithReplacements(), func() (*Entity, ScriptSelfProvider, *scriptField) {
+		return EntityFromNode(t), deferredNewScriptTrait(t),
+			&scriptField{shown: t.LocalNotes, replacements: t.Replacements}
+	})
 }
 
 // ActiveFeatures returns the features of this trait that currently take effect, i.e. all of them except any switchable

@@ -14,6 +14,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -215,6 +216,56 @@ func TestClonePtr(t *testing.T) {
 	c.Equal("3", *clone, "the clone holds the same value")
 	*clone = "4"
 	c.Equal("3", tl, "editing the clone leaves the source alone")
+}
+
+// TestCopyCloneOfClosedContainerKeepsClosedStates verifies that cloning a closed container as a working copy, which
+// keeps the container's ID, records nothing in the persisted closed states, since the editors make such a copy on
+// every check of a field.
+func TestCopyCloneOfClosedContainerKeepsClosedStates(t *testing.T) {
+	c := check.New(t)
+	for _, one := range []struct {
+		name  string
+		clone func() (before, after []string)
+	}{
+		{name: "trait", clone: func() ([]string, []string) { return copyCloneOfClosed(NewTrait(nil, nil, true)) }},
+		{name: "skill", clone: func() ([]string, []string) { return copyCloneOfClosed(NewSkill(nil, nil, true)) }},
+		{name: "spell", clone: func() ([]string, []string) { return copyCloneOfClosed(NewSpell(nil, nil, true)) }},
+		{
+			name:  "equipment",
+			clone: func() ([]string, []string) { return copyCloneOfClosed(NewEquipment(nil, nil, true)) },
+		},
+		{name: "note", clone: func() ([]string, []string) { return copyCloneOfClosed(NewNote(nil, nil, true)) }},
+		{
+			name:  "trait modifier",
+			clone: func() ([]string, []string) { return copyCloneOfClosed(NewTraitModifier(nil, nil, true)) },
+		},
+		{
+			name:  "equipment modifier",
+			clone: func() ([]string, []string) { return copyCloneOfClosed(NewEquipmentModifier(nil, nil, true)) },
+		},
+	} {
+		before, after := one.clone()
+		c.Equal(before, after, one.name)
+	}
+}
+
+// copyCloneOfClosed closes the container, clones it as a working copy and opens it again, returning the keys of the
+// closed states held before and after the clone.
+func copyCloneOfClosed[T Node[T]](container T) (before, after []string) {
+	container.SetOpen(false)
+	defer container.SetOpen(true)
+	before = closedStateKeys()
+	var parent T
+	container.Clone(LibraryFile{}, nil, parent, Copy)
+	return before, closedStateKeys()
+}
+
+// closedStateKeys returns the keys of the closed states held, sorted.
+func closedStateKeys() []string {
+	states := closedStateMap()
+	closedLock.Lock()
+	defer closedLock.Unlock()
+	return slices.Sorted(maps.Keys(states))
 }
 
 // TestEntityFromNilNodeIsNil verifies that EntityFromNode reports no entity for a nil node rather than panicking.

@@ -89,22 +89,26 @@ func (p *ancestryOptionsPanel) addGenderFields() {
 }
 
 // addScriptFields adds the height, weight and age scripts. Their labels say what they are scripts for, so that the
-// gender's own Weight above is not followed by a second bare "Weight".
+// gender's own Weight above is not followed by a second bare "Weight". They run only when a character's description
+// is randomized, so only their syntax is checked here.
 func (p *ancestryOptionsPanel) addScriptFields() {
 	mgr := p.dockable.targetMgr
 	o := p.options
 	addLabelAndScriptField(p.AsPanel(), mgr, o.KeyPrefix+"height_script", i18n.Text("Height Script"),
 		i18n.Text("A script that produces a height in inches, such as entity.randomHeightInInches($st). A gender leaves this empty to use the common options; when neither provides a script, 64 inches is used."),
 		func() string { return o.HeightScript },
-		func(s string) { o.HeightScript = s }, false)
+		func(s string) { o.HeightScript = s },
+		func() string { return gurps.NumberScriptError(nil, gurps.ScriptSelfProvider{}, o.HeightScript) }, false)
 	addLabelAndScriptField(p.AsPanel(), mgr, o.KeyPrefix+"weight_script", i18n.Text("Weight Script"),
 		i18n.Text("A script that produces a weight in pounds, such as entity.randomWeightInPounds($st). A gender leaves this empty to use the common options; when neither provides a script, 140 pounds is used."),
 		func() string { return o.WeightScript },
-		func(s string) { o.WeightScript = s }, false)
+		func(s string) { o.WeightScript = s },
+		func() string { return gurps.NumberScriptError(nil, gurps.ScriptSelfProvider{}, o.WeightScript) }, false)
 	addLabelAndScriptField(p.AsPanel(), mgr, o.KeyPrefix+"age_script", i18n.Text("Age Script"),
 		i18n.Text("A script that produces an age in years, such as dice.roll(\"1d102+140\"). A gender leaves this empty to use the common options; when neither provides a script, 18 is used."),
 		func() string { return o.AgeScript },
-		func(s string) { o.AgeScript = s }, false)
+		func(s string) { o.AgeScript = s },
+		func() string { return gurps.NumberScriptError(nil, gurps.ScriptSelfProvider{}, o.AgeScript) }, false)
 }
 
 // weightedStringListSpecs returns the specs for an options block's four weighted string lists, in the order shown:

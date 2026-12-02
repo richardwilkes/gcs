@@ -16,8 +16,10 @@ import (
 
 	"github.com/richardwilkes/gcs/v5/model/criteria"
 	"github.com/richardwilkes/gcs/v5/model/gurps"
+	"github.com/richardwilkes/gcs/v5/ux/uxtest"
 	"github.com/richardwilkes/toolbox/v2/check"
 	"github.com/richardwilkes/unison"
+	"github.com/richardwilkes/unison/accessibility"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/extension"
 )
@@ -285,7 +287,8 @@ func TestAddLabelAndScriptField(t *testing.T) {
 	value := "$st"
 	get := func() string { return value }
 	set := func(s string) { value = s }
-	field := addLabelAndScriptField(parent, mgr, "k:script", "Base", "A script", get, set, true)
+	none := func() string { return "" }
+	field := addLabelAndScriptField(parent, mgr, "k:script", "Base", "A script", get, set, none, true)
 	wrapper := lastLabeledPair(t, parent, "Base")
 	c.True(wrapper.Is(field.Parent()), "the field sits inside a wrapper after the label")
 	c.Equal(3, len(wrapper.Children()), "the field, the scripting guide button and the markdown guide button")
@@ -295,9 +298,80 @@ func TestAddLabelAndScriptField(t *testing.T) {
 	field.SetText("$dx")
 	c.Equal("$dx", value)
 
-	plain := addLabelAndScriptField(parent, mgr, "k:plain", "Plain", "Another", get, set, false)
+	plain := addLabelAndScriptField(parent, mgr, "k:plain", "Plain", "Another", get, set, none, false)
 	c.Equal(2, len(lastLabeledPair(t, parent, "Plain").Children()), "no markdown guide button was asked for")
 	c.True(mgr.Find("k:plain").Is(plain))
+}
+
+// TestScriptFieldMarksItsLabel verifies that a script field whose check reports a problem marks its label, which shows
+// the problem as its tooltip, and puts the problem at the front of the field's description, while a field with no
+// problem has none of these.
+func TestScriptFieldMarksItsLabel(t *testing.T) {
+	for _, one := range []struct {
+		name    string
+		problem string
+	}{
+		{name: "problem", problem: "ReferenceError: x is not defined at 1:1"},
+		{name: "no problem"},
+	} {
+		t.Run(one.name, func(t *testing.T) {
+			c := check.New(t)
+			parent := unison.NewPanel()
+			field := addLabelAndScriptField(parent, nil, "", "Base", "A script", func() string { return "x" },
+				func(string) {}, func() string { return one.problem }, false)
+			label, ok := parent.Children()[0].Self.(*unison.Label)
+			if !ok {
+				t.Fatal("the field must follow its label")
+			}
+			_, marked := label.Drawable.(*scriptErrorMark)
+			node := &accessibility.Node{Description: tooltipText(field.Tooltip)}
+			field.Accessibility.Callback(node)
+			if one.problem == "" {
+				c.False(marked, "the label is not marked")
+				c.Nil(label.Tooltip, "the label has no tooltip")
+				c.Equal("A script", node.Description, "the field is described by its tooltip alone")
+				return
+			}
+			c.True(marked, "the label is marked")
+			c.Equal(one.problem, tooltipText(label.Tooltip), "the label's tooltip is the problem")
+			c.True(label.TooltipImmediate, "the label's tooltip shows at once")
+			c.Equal(one.problem+". A script", node.Description, "the field's description starts with the problem")
+		})
+	}
+}
+
+// TestScriptFieldChecksAgainAfterDeepSync verifies that a deep sync has a script field check its script again once
+// scriptEvaluationDelay has passed, so that the mark on its label follows the check.
+func TestScriptFieldChecksAgainAfterDeepSync(t *testing.T) {
+	c := check.New(t)
+	screen, _ := uxtest.StartHeadlessWorkspace(t, c)
+	problem := "SyntaxError: Unexpected end of input at 1:4"
+	var parent *unison.Panel
+	var label *unison.Label
+	var isLabel bool
+	screen.Do(func() {
+		parent = unison.NewPanel()
+		parent.SetLayout(&unison.FlexLayout{Columns: 2})
+		addLabelAndScriptField(parent, nil, "", "Base", "", func() string { return "1 +" }, func(string) {},
+			func() string { return problem }, false)
+		label, isLabel = parent.Children()[0].Self.(*unison.Label)
+	})
+	if !isLabel {
+		t.Fatal("the field's label comes first")
+	}
+	showInTestWindow(t, screen, 400, parent)
+	marked := func() (has bool) {
+		screen.Do(func() { _, has = label.Drawable.(*scriptErrorMark) })
+		return has
+	}
+	c.True(marked(), "the label is marked while the check reports a problem")
+	screen.Do(func() {
+		problem = ""
+		DeepSync(parent)
+	})
+	waitForEvaluation(screen)
+	c.False(marked(), "the mark is gone once the script has been checked again")
+	screen.Do(func() { c.Nil(label.Tooltip, "and so is the tooltip") })
 }
 
 // TestAddNotesLabelAndField verifies that the notes field every editor shows edits the notes it is given.
@@ -305,7 +379,7 @@ func TestAddNotesLabelAndField(t *testing.T) {
 	c := check.New(t)
 	parent := unison.NewPanel()
 	notes := "old"
-	addNotesLabelAndField(parent, &notes)
+	addNotesLabelAndField(parent, &notes, func() string { return "" })
 	field, ok := lastLabeledPair(t, parent, "Notes").Children()[0].Self.(*StringField)
 	c.True(ok, "the field leads the wrapper after the label")
 	c.Equal("old", field.Text())

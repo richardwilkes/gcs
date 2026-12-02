@@ -47,7 +47,8 @@ func initEquipmentEditor(carried bool) func(e *editor[*gurps.Equipment, *gurps.E
 // initEquipmentItemEditor fills in the content of the editor for a piece of equipment or a physical container.
 func initEquipmentItemEditor(e *editor[*gurps.Equipment, *gurps.EquipmentEditData], content *unison.Panel, carried bool) func() {
 	addNameLabelAndField(content, &e.editorData.Name)
-	addNotesLabelAndField(content, &e.editorData.LocalNotes)
+	addNotesLabelAndField(content, &e.editorData.LocalNotes,
+		func() string { return readApart(e.editedInPlace(), (*gurps.Equipment).LocalNotesScriptError) })
 	addVTTNotesLabelAndField(content, &e.editorData.VTTNotes)
 	addLabelAndStringField(content, i18n.Text("Tech Level"), gurps.TechLevelInfo(), &e.editorData.TechLevel)
 	addLabelAndStringField(content, i18n.Text("Legality Class"),
@@ -67,7 +68,8 @@ func initEquipmentItemEditor(e *editor[*gurps.Equipment, *gurps.EquipmentEditDat
 		func(value string) {
 			e.editorData.BaseValue = value
 			MarkModified(content)
-		}, false)
+		},
+		func() string { return readApart(e.editedInPlace(), (*gurps.Equipment).BaseValueScriptError) }, false)
 	entity := gurps.EntityFromNode(e.target)
 	extendedValueLabel := i18n.Text("Extended Value")
 	content.AddChild(NewFieldLeadingLabel(extendedValueLabel, false))
@@ -81,7 +83,8 @@ func initEquipmentItemEditor(e *editor[*gurps.Equipment, *gurps.EquipmentEditDat
 		func(value string) {
 			e.editorData.BaseWeight = value
 			MarkModified(content)
-		}, false)
+		},
+		func() string { return readApart(e.editedInPlace(), (*gurps.Equipment).BaseWeightScriptError) }, false)
 	extendedWeightLabel := i18n.Text("Extended Weight")
 	content.AddChild(NewFieldLeadingLabel(extendedWeightLabel, false))
 	content.AddChild(NewNonEditableField(func(field *NonEditableField) {
@@ -125,6 +128,8 @@ func initEquipmentItemEditor(e *editor[*gurps.Equipment, *gurps.EquipmentEditDat
 	content.AddChild(e.meleeWeapons)
 	e.rangedWeapons = newWeaponsPanel(e, e.target, false, &e.editorData.Weapons)
 	content.AddChild(e.rangedWeapons)
+	// The sheet may move the maximum across 0, but unlike an edit, a change to it leaves the uses left as they are.
+	e.sheetChangedCallback = func() { AdjustFieldBlank(usesField, resolvedMaxUses() <= 0) }
 	return func() {
 		maxUses := resolvedMaxUses()
 		if e.editorData.Uses > maxUses {
@@ -138,7 +143,8 @@ func initEquipmentItemEditor(e *editor[*gurps.Equipment, *gurps.EquipmentEditDat
 // so it has none of the fields that would make it a piece of equipment in its own right.
 func initEquipmentGroupEditor(e *editor[*gurps.Equipment, *gurps.EquipmentEditData], content *unison.Panel, carried bool) {
 	addNameLabelAndField(content, &e.editorData.Name)
-	addNotesLabelAndField(content, &e.editorData.LocalNotes)
+	addNotesLabelAndField(content, &e.editorData.LocalNotes,
+		func() string { return readApart(e.editedInPlace(), (*gurps.Equipment).LocalNotesScriptError) })
 	addVTTNotesLabelAndField(content, &e.editorData.VTTNotes)
 	if carried {
 		content.AddChild(unison.NewPanel())
@@ -153,7 +159,8 @@ func initEquipmentGroupEditor(e *editor[*gurps.Equipment, *gurps.EquipmentEditDa
 // options chosen from it when the template is applied, so it has nothing but what describes the choice.
 func initEquipmentChoiceEditor(e *editor[*gurps.Equipment, *gurps.EquipmentEditData], content *unison.Panel) {
 	addNameLabelAndField(content, &e.editorData.Name)
-	addNotesLabelAndField(content, &e.editorData.LocalNotes)
+	addNotesLabelAndField(content, &e.editorData.LocalNotes,
+		func() string { return readApart(e.editedInPlace(), (*gurps.Equipment).LocalNotesScriptError) })
 	addChoices(e, content)
 	addPageRefLabelsAndFields(content, &e.editorData.PageRef, &e.editorData.PageRefHighlight, e.pageRefHighlight)
 }
@@ -162,21 +169,22 @@ func initEquipmentChoiceEditor(e *editor[*gurps.Equipment, *gurps.EquipmentEditD
 // the modifier context, not the unedited target, so that cost modifiers whose multiplier depends on the equipment
 // itself (per level, per pound) see the editor's pending values.
 func extendedValueForEditor(target *gurps.Equipment, overlay *gurps.EquipmentEditData) fxp.Int {
-	return cloneEquipmentWithOverlay(target, overlay).ExtendedValue()
+	return readApart(cloneEquipmentWithOverlay(target, overlay), (*gurps.Equipment).ExtendedValue)
 }
 
 // extendedWeightForEditor computes the Extended Weight preview for the equipment editor. As with
 // extendedValueForEditor, the overlaid clone is the modifier context so that per-level weight modifiers see the
 // editor's pending values.
 func extendedWeightForEditor(target *gurps.Equipment, overlay *gurps.EquipmentEditData, defUnits fxp.WeightUnit) fxp.Weight {
-	return cloneEquipmentWithOverlay(target, overlay).ExtendedWeight(false, defUnits)
+	return readApart(cloneEquipmentWithOverlay(target, overlay),
+		func(edited *gurps.Equipment) fxp.Weight { return edited.ExtendedWeight(false, defUnits) })
 }
 
 // extendedValueTextForEditor renders the Extended Value preview for the equipment editor. A container holding a choice
 // or a mandatory modifier choice yet to be made shows the range of values it may come to, as the list does.
 func extendedValueTextForEditor(target *gurps.Equipment, overlay *gurps.EquipmentEditData) string {
 	if overlay.Quantity > 0 {
-		if r := cloneEquipmentWithOverlay(target, overlay).ExtendedValueRange(); !r.IsSettled() {
+		if r := readApart(cloneEquipmentWithOverlay(target, overlay), (*gurps.Equipment).ExtendedValueRange); !r.IsSettled() {
 			return gurps.FormatValueRange(r, fxp.Int.Comma)
 		}
 	}
@@ -187,7 +195,8 @@ func extendedValueTextForEditor(target *gurps.Equipment, overlay *gurps.Equipmen
 // choice or a mandatory modifier choice yet to be made shows the range of weights it may come to, as the list does.
 func extendedWeightTextForEditor(target *gurps.Equipment, overlay *gurps.EquipmentEditData, defUnits fxp.WeightUnit) string {
 	if overlay.Quantity > 0 {
-		if r := cloneEquipmentWithOverlay(target, overlay).ExtendedWeightRange(defUnits); !r.IsSettled() {
+		if r := readApart(cloneEquipmentWithOverlay(target, overlay),
+			func(edited *gurps.Equipment) gurps.NumericRange { return edited.ExtendedWeightRange(defUnits) }); !r.IsSettled() {
 			return gurps.FormatWeightRange(r, defUnits.Format)
 		}
 	}
@@ -196,8 +205,7 @@ func extendedWeightTextForEditor(target *gurps.Equipment, overlay *gurps.Equipme
 
 // cloneEquipmentWithOverlay returns a throwaway copy of the equipment holding the editor's pending data. ApplyTo gives
 // the copy modifiers of its own, since costing points them at it and the editor's must stay on the edited equipment.
+// The copy keeps the equipment's ID, so whatever runs its scripts reads it through readApart.
 func cloneEquipmentWithOverlay(e *gurps.Equipment, overlay *gurps.EquipmentEditData) *gurps.Equipment {
-	clone := e.Clone(e.Source.LibraryFile, e.DataOwner(), e.Parent(), gurps.Copy)
-	overlay.ApplyTo(clone)
-	return clone
+	return cloneWithEdits(e, overlay, e.Parent())
 }

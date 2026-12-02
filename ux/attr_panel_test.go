@@ -185,6 +185,49 @@ func TestAttrPanelValueFieldKeepsValidationTooltip(t *testing.T) {
 		"the bonus tooltip takes over once the value is valid again")
 }
 
+// TestAttrPanelMarksAttributesWhoseScriptsFail verifies that Sync, without a rebuild, marks the name of an attribute
+// whose base script stops producing a result and leads the tooltips of its name and value with the error, and that
+// both go once the script works again.
+func TestAttrPanelMarksAttributesWhoseScriptsFail(t *testing.T) {
+	c := check.New(t)
+	e := gurps.NewEntity()
+	e.SheetSettings.Attributes.Set["will"].Base = "entity.weightInPounds > 300 ? nosuch : 10"
+	setWeight := func(pounds int) {
+		e.Profile.Weight = fxp.WeightFromInteger(pounds, fxp.Pound)
+		gurps.SuppressScriptResolveErrorLogging(e.Recalculate)
+	}
+	setWeight(150)
+	panel := NewSecondaryAttrPanel(e, NewTargetMgr(unison.NewPanel()))
+	label := panel.nameLabels["will"]
+	field := panel.valueFields["will"]
+	if label == nil || field == nil {
+		t.Fatal("the Will row must be tracked")
+	}
+	marked := func() bool {
+		_, isMark := label.Drawable.(*scriptErrorMark)
+		return isMark
+	}
+	c.False(marked(), "a working script leaves the name unmarked")
+	c.Nil(label.Tooltip, "a working script adds no tooltip")
+
+	setWeight(400)
+	hash := panel.hash
+	// The fields resolve the failing script as they sync, which logs the error.
+	gurps.SuppressScriptResolveErrorLogging(panel.Sync)
+	c.Equal(hash, panel.hash, "a script that starts failing must not rebuild the panel")
+	c.True(label == panel.nameLabels["will"], "the existing name label must be marked in place")
+	c.True(marked(), "the name of an attribute whose script fails is marked")
+	tip := tooltipText(label.Tooltip)
+	c.True(strings.HasPrefix(tip, "Script error(s):\nBase Value: "), "the name's tooltip leads with the error: "+tip)
+	c.Equal(tip, tooltipText(field.AsPanel().Tooltip), "the value field shows what the name shows")
+
+	setWeight(150)
+	panel.Sync()
+	c.False(marked(), "the mark goes once the script works again")
+	c.Nil(label.Tooltip, "as does the error in the name's tooltip")
+	c.Nil(field.AsPanel().Tooltip, "and in the value field's")
+}
+
 // tooltipText returns the text of a tooltip built by newWrappedTooltip, one line per label. A nil tooltip yields a
 // sentinel rather than panicking, so that a missing tooltip fails the comparison readably.
 func tooltipText(tip *unison.Panel) string {

@@ -103,42 +103,56 @@ func TestModifierEditorsShowCheckBoxes(t *testing.T) {
 }
 
 // TestModifierNotesAreScriptFields verifies that the notes of a trait modifier, an equipment modifier and a modifier
-// container, which may hold scripts, are edited in a script field.
+// container, which may hold scripts, are edited in a script field, which checks them as the modifier attached to its
+// item runs them, so that a script that reads self.attachedTo has nothing to report.
 func TestModifierNotesAreScriptFields(t *testing.T) {
+	const notes = "<script>self.attachedTo.name</script>"
 	for _, one := range []struct {
 		name    string
-		content func() *unison.Panel
+		content func(entity *gurps.Entity) *unison.Panel
 	}{
 		{
 			name: "trait modifier",
-			content: func() *unison.Panel {
-				_, content := buildEditorContent(nil, gurps.NewTraitModifier(nil, nil, false), initTraitModifierEditor)
+			content: func(entity *gurps.Entity) *unison.Panel {
+				m := gurps.NewTraitModifier(entity, nil, false)
+				m.LocalNotes = notes
+				gurps.NewTrait(entity, nil, false).AddModifiers(m)
+				_, content := buildEditorContent(nil, m, initTraitModifierEditor)
 				return content
 			},
 		},
 		{
 			name: "equipment modifier",
-			content: func() *unison.Panel {
-				_, content := buildEditorContent(nil, gurps.NewEquipmentModifier(nil, nil, false),
-					initEquipmentModifierEditor)
+			content: func(entity *gurps.Entity) *unison.Panel {
+				m := gurps.NewEquipmentModifier(entity, nil, false)
+				m.LocalNotes = notes
+				gurps.NewEquipment(entity, nil, false).AddModifiers(m)
+				_, content := buildEditorContent(nil, m, initEquipmentModifierEditor)
 				return content
 			},
 		},
 		{
 			name: "modifier container",
-			content: func() *unison.Panel {
-				_, content := buildEditorContent(nil, gurps.NewTraitModifier(nil, nil, true), initTraitModifierEditor)
+			content: func(entity *gurps.Entity) *unison.Panel {
+				m := gurps.NewTraitModifier(entity, nil, true)
+				m.LocalNotes = notes
+				gurps.NewTrait(entity, nil, false).AddModifiers(m)
+				_, content := buildEditorContent(nil, m, initTraitModifierEditor)
 				return content
 			},
 		},
 	} {
 		t.Run(one.name, func(t *testing.T) {
-			row := panelBesideLabel(one.content(), "Notes")
+			row := panelBesideLabel(one.content(gurps.NewEntity()), "Notes")
 			if row == nil {
 				t.Fatal("the editor must have a Notes field")
 			}
-			_, ok := row.Self.(*scriptFieldRow)
-			check.New(t).True(ok, "the notes are edited in a script field")
+			c := check.New(t)
+			scriptRow, ok := row.Self.(*scriptFieldRow)
+			c.True(ok, "the notes are edited in a script field")
+			if ok {
+				c.Equal("", scriptRow.message, "the script finds the item the modifier is attached to")
+			}
 		})
 	}
 }

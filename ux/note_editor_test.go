@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/richardwilkes/gcs/v5/model/gurps"
+	"github.com/richardwilkes/gcs/v5/ux/uxtest"
 	"github.com/richardwilkes/toolbox/v2/check"
 	"github.com/richardwilkes/unison"
 )
@@ -36,4 +37,29 @@ func TestNoteEditorNotesFieldFitsThePrototypeInItsFont(t *testing.T) {
 	}
 	c.Equal(unison.NewText(scriptWidthPrototype, &unison.TextDecoration{Font: field.Font}).Width(),
 		field.MinimumTextWidth, "the field is wide enough for the prototype in the font it draws in")
+}
+
+// TestNoteEditorPreviewResolvesAsTheSheetDoes verifies that the Markdown preview shows what the sheet shows for the
+// note: its text with the substitutions made and the scripts run as the note, under its parent, as the editor opens,
+// as the notes are edited and as Set Substitutions changes the substitutions.
+func TestNoteEditorPreviewResolvesAsTheSheetDoes(t *testing.T) {
+	c := check.New(t)
+	parent := gurps.NewNote(nil, nil, true)
+	note := gurps.NewNote(nil, parent, false)
+	parent.Children = []*gurps.Note{note}
+	note.Replacements = map[string]string{"thing": "Sword"}
+	note.MarkDown = "@thing@ <script>self.parent.id</script>"
+	e, content := buildEditorContent(nil, note, initNoteEditor)
+	markdown, hasPreview := uxtest.FirstPanelOfType[*unison.Markdown](content)
+	holder, hasField := uxtest.FirstPanelOfType[scriptFieldHolder](content)
+	if !hasPreview || !hasField {
+		t.Fatal("the note editor must have a script field and a preview")
+	}
+	c.Equal("Sword "+string(parent.ID()), string(markdown.ContentBytes()), "as the editor opens")
+	holder.scriptField().SetText("@thing@ <script>self.parent.container</script>")
+	c.Equal("Sword true", string(markdown.ContentBytes()), "as the notes are edited")
+	// What Set Substitutions does once the new substitutions have been entered.
+	e.editorData.SetNameableReplacements(map[string]string{"thing": "Shield"})
+	e.Rebuild(false)
+	c.Equal("Shield true", string(markdown.ContentBytes()), "as the substitutions are set")
 }

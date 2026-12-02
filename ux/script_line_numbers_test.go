@@ -33,7 +33,7 @@ func TestScriptFieldsStartWithTheLineNumbersSetting(t *testing.T) {
 			name: "script field",
 			build: func() (holder *unison.Panel, field *StringField) {
 				field = addLabelAndScriptField(unison.NewPanel(), nil, "", "Script", "", func() string { return "" },
-					func(string) {}, false)
+					func(string) {}, func() string { return "" }, false)
 				holder = field.Parent()
 				return holder, field
 			},

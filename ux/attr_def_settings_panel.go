@@ -228,7 +228,8 @@ func (p *attrDefSettingsPanel) addFields(content *unison.Panel) {
 		addLabelAndScriptField(content, p.dockable.targetMgr, p.def.KeyPrefix+"base", i18n.Text("Base Value"),
 			i18n.Text("The base value, which may be a number or a script expression"),
 			func() string { return p.def.Base },
-			func(s string) { p.def.Base = s }, false)
+			func(s string) { p.def.Base = s },
+			func() string { return p.dockable.checkScript(p.def.DefID, p.def.BaseScriptError) }, false)
 
 		if p.def.Type != attribute.IntegerRef && p.def.Type != attribute.DecimalRef && p.def.Type != attribute.PoolRef {
 			addLabelAndDecimalField(content, p.dockable.targetMgr, p.def.KeyPrefix+"cost", i18n.Text("Cost per Point"),

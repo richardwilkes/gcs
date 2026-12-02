@@ -75,5 +75,31 @@ while `$st.current` gives the value with them (a pool's current points). See [At
   seconds by default) is stopped, and the field reports that the script timed out.
 - A script whose value depends on itself, directly or through other fields, is stopped after 20 levels and reports a
   possible circular reference.
-- An error thrown by a script becomes the field's text, so mistakes are easy to spot. The line in an error's position,
-  the 3 in `3:5`, is the field's own line, as numbered beside the field when line numbers are turned on.
+- When a script fails, a text field, such as notes, shows the error in place of the script's result, and a number,
+  weight, or damage field uses 0, or no dice, instead. GCS marks the field either way, as it does a number, weight, or
+  damage field whose script returns something that isn't a number, weight, or dice. See [Finding script
+  errors](#finding-script-errors).
+- The line in an error's position, the 3 in `3:5`, is the field's own line, as numbered beside the field when line
+  numbers are turned on.
+
+## Finding script errors
+
+GCS marks a script that fails with a warning ![warning](images/icons/exclamationTriangle.svg):
+
+- **In an editor**, the warning appears before the label of the field that holds the script. Hover over the label to
+  read the error. The mark updates a moment after you stop typing. An attack's damage modifier fields have no label,
+  so their warning stands alone where a label would be. A script [prerequisite](Prerequisites) shows its errors in the
+  result beneath the script instead.
+- **In a list**, a row whose item, or one of its enabled modifiers, has a failing script carries a **Script error(s)**
+  tag. Hover over the tag to see each field and its error. In the Melee Attacks and Ranged Attacks lists, an attack is
+  tagged for its notes and its damage, including damage dice set by a **Sets the value of** [feature](Features).
+- **On a character sheet**, an attribute or point pool whose base value, threshold, or threshold explanation fails
+  shows the warning after its name. Hover over the name or its value to read the error.
+
+On a character sheet, and in the editors opened from it, scripts are run against the character, so the mark reports
+whatever stops them: a thrown error, the time limit, or a circular reference. Where there is no character, such as in a
+library, a template, **Default Attributes**, or an ancestry, there is nothing to check a script against, so only syntax
+errors are marked. Add the item to a character sheet to catch errors that show up only when its script runs.
+
+When a field uses [substitutions](Substitutions), its scripts run with each placeholder replaced by its value, so the
+column of an error that follows a placeholder on the same line may be off.

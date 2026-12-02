@@ -135,11 +135,12 @@ func (s *ScriptPrereq) evaluate(entity *Entity, exclude any, tooltip *xbytes.Ins
 
 // Evaluate runs the script against the entity for the item given as exclude. A result of "" or "true" is met, "false"
 // is unmet with no reason, and any other result is unmet, with that text as the reason. It has failed when the script
-// could not produce a result, because it threw, timed out or nested too deeply; the reason is then the error. The
-// script sees the sheet as the prerequisites being judged see it, without what the item judged grants (see
-// Entity.JudgingPrereqsOf). Its result is kept as any other script's when the item carries no grant, which leaves the
-// sheet as any other script sees it, and otherwise only when the script was stopped before it could answer, apart from
-// the results of the scripts that see the sheet whole; see resolveScript.
+// could not produce a result, because it threw, timed out or nested too deeply; the reason is then the error,
+// positioned in the script as written, before the item's replacements are applied to it. The script sees the sheet as
+// the prerequisites being judged see it, without what the item judged grants (see Entity.JudgingPrereqsOf). Its result
+// is kept as any other script's when the item carries no grant, which leaves the sheet as any other script sees it, and
+// otherwise only when the script was stopped before it could answer, apart from the results of the scripts that see the
+// sheet whole; see resolveScript.
 func (s *ScriptPrereq) Evaluate(entity *Entity, exclude any) (result CheckResult, reason string) {
 	entity.JudgingPrereqsOf(exclude, func() { result, reason = s.evaluateScript(entity, exclude) })
 	return result, reason
@@ -151,33 +152,15 @@ func (s *ScriptPrereq) evaluateScript(entity *Entity, exclude any) (result Check
 		entity.scriptsForPrereqs++
 		defer func() { entity.scriptsForPrereqs-- }()
 	}
-	script := s.Script
-	if na, ok := exclude.(nameable.Accesser); ok {
-		script = nameable.Apply(script, na.NameableReplacements())
-	}
-	// The space around the script is not part of it, but an error still gives its position in the script as written.
-	trimmed := strings.TrimLeftFunc(script, unicode.IsSpace)
-	lead := script[:len(script)-len(trimmed)]
-	script = strings.TrimRightFunc(trimmed, unicode.IsSpace)
-	var self ScriptSelfProvider
-	switch what := exclude.(type) {
-	case *Equipment:
-		self = deferredNewScriptEquipment(what)
-	case *Skill:
-		self = deferredNewScriptSkill(what)
-	case *Spell:
-		self = deferredNewScriptSpell(what)
-	case *Trait:
-		self = deferredNewScriptTrait(what)
-	}
+	lead, script, self, field := s.scriptFor(exclude)
 	var text string
 	var failed bool
 	if strings.HasPrefix(script, scriptStart) {
 		// The text before the first section is kept as it is, so the lead is the start of the result.
-		text, failed = resolveText(entity, self, lead+script)
+		text, failed = resolveText(entity, self, lead+script, field)
 		text = strings.TrimPrefix(text, lead)
 	} else if script != "" {
-		text, failed = resolveScriptAfter(entity, self, lead, script)
+		text, failed = resolveScriptAfter(entity, self, lead, script, field)
 	}
 	switch {
 	case failed:
@@ -189,4 +172,42 @@ func (s *ScriptPrereq) evaluateScript(entity *Entity, exclude any) (result Check
 	default:
 		return CheckUnmet, text
 	}
+}
+
+// SyntaxError returns what stops the script, as it is run for the item given as exclude, from compiling, positioned as
+// Evaluate gives it, one per line, or "" when it compiles. Nothing is run, so this is all that can be checked without
+// an entity.
+func (s *ScriptPrereq) SyntaxError(exclude any) string {
+	lead, script, self, field := s.scriptFor(exclude)
+	if strings.HasPrefix(script, scriptStart) {
+		return textScriptError(nil, self, lead+script, field)
+	}
+	_, problem := scriptProblem(nil, self, lead, script, field)
+	return problem
+}
+
+// scriptFor returns the script as it is run for the item given as exclude, with that item's replacements applied and
+// the space around it left out, along with the space ahead of it, which an error's position still counts, the self it
+// runs with, and the field that shows the script as written, so that an error is positioned there.
+func (s *ScriptPrereq) scriptFor(exclude any) (lead, script string, self ScriptSelfProvider, field *scriptField) {
+	script = s.Script
+	if na, ok := exclude.(nameable.Accesser); ok {
+		replacements := na.NameableReplacements()
+		script = nameable.Apply(script, replacements)
+		field = &scriptField{shown: s.Script, replacements: replacements}
+	}
+	trimmed := strings.TrimLeftFunc(script, unicode.IsSpace)
+	lead = script[:len(script)-len(trimmed)]
+	script = strings.TrimRightFunc(trimmed, unicode.IsSpace)
+	switch what := exclude.(type) {
+	case *Equipment:
+		self = deferredNewScriptEquipment(what)
+	case *Skill:
+		self = deferredNewScriptSkill(what)
+	case *Spell:
+		self = deferredNewScriptSpell(what)
+	case *Trait:
+		self = deferredNewScriptTrait(what)
+	}
+	return lead, script, self, field
 }

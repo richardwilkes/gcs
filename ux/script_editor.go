@@ -85,7 +85,8 @@ type scriptEditorOptions struct {
 	// Inserts go in at the caret; Snippets replace the script. Either menu is left out when it has no entries.
 	Inserts  []scriptMenuEntry
 	Snippets []scriptMenuEntry
-	// Evaluate, when set, runs the script for the result line, whose text should say the outcome.
+	// Evaluate, when set, runs or, with nothing to run it against, compiles the script for the result line, whose text
+	// should say the outcome.
 	Evaluate func(script string) (status gurps.CheckResult, text string)
 }
 

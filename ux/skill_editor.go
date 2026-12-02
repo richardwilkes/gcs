@@ -39,7 +39,8 @@ func initSkillEditor(e *editor[*gurps.Skill, *gurps.SkillEditData], content *uni
 		addOptionalSpecializationLabelAndField(content, &e.editorData.OptionalSpecialization)
 		addTechLevelRequired(content, &e.editorData.TechLevel, ownerIsSheet)
 	}
-	addNotesLabelAndField(content, &e.editorData.LocalNotes)
+	addNotesLabelAndField(content, &e.editorData.LocalNotes,
+		func() string { return readApart(e.editedInPlace(), (*gurps.Skill).LocalNotesScriptError) })
 	// A choice container dissolves into the options chosen from it when the template is applied, so it has no use for
 	// the VTT notes or tags, which only matter to a skill that reaches a sheet.
 	choice := gurps.IsTemplateChoiceContainer(e.target)

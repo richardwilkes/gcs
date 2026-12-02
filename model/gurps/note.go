@@ -232,7 +232,21 @@ func (n *Note) StringWithSavedCalc() string {
 }
 
 func (n *Note) resolveText() string {
-	return ResolveText(EntityFromNode(n), deferredNewScriptNote(n), n.TextWithReplacements())
+	return resolveFieldText(n.textScripts())
+}
+
+// TextScriptError returns what stops the scripts in the text from producing a result, one per line, or "" when nothing
+// does. Without an entity, only syntax errors are reported.
+func (n *Note) TextScriptError() string {
+	return textScriptError(n.textScripts())
+}
+
+// textScripts returns what resolveText resolves the scripts of the text with.
+func (n *Note) textScripts() (entity *Entity, self ScriptSelfProvider, text string, field *scriptField) {
+	return textFieldScripts(n.TextWithReplacements(), func() (*Entity, ScriptSelfProvider, *scriptField) {
+		return EntityFromNode(n), deferredNewScriptNote(n),
+			&scriptField{shown: n.MarkDown, replacements: n.Replacements}
+	})
 }
 
 // NotesHeaderData returns the header data information for the given note column.
@@ -259,6 +273,7 @@ func (n *Note) CellData(columnID int, data *CellData) {
 	case NoteTextColumn:
 		data.Type = cell.Markdown
 		data.Primary = n.resolveText()
+		data.ScriptError = n.TextScriptError()
 	case NoteTagsColumn:
 		fillTagsCell(data, n.Tags)
 	case NoteReferenceColumn, PageRefCellAlias:

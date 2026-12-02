@@ -220,6 +220,189 @@ func TestFillLibSrcCell(t *testing.T) {
 	}
 }
 
+// TestDescriptionCellsCarryScriptErrors verifies that the primary cell of each kind of row carries what stops the
+// scripts of its fields from producing a result, as each field's own check reports it, led by the field's name on a row
+// with more than one script field, together with what stops those in the notes of the modifiers in effect on it, which
+// the row shows, but not those of a disabled modifier, nor, on a weapon's row, those of a modifier whose notes it
+// doesn't show.
+func TestDescriptionCellsCarryScriptErrors(t *testing.T) {
+	c := check.New(t)
+	const broken = `<script>throw new Error("boom")</script>`
+	type row interface {
+		CellData(columnID int, data *CellData)
+	}
+	traitWithModifier := func(e *Entity) (*Trait, *TraitModifier) {
+		trait := addTraitWithFeatures(e, "Gadget")
+		mod := NewTraitModifier(e, nil, false)
+		mod.Name = "Odd"
+		mod.LocalNotes = broken
+		trait.AddModifiers(mod)
+		return trait, mod
+	}
+	equipmentWithModifier := func(e *Entity) (*Equipment, *EquipmentModifier) {
+		eqp := addCarriedEquipmentWithFeatures(e, "Widget")
+		mod := NewEquipmentModifier(e, nil, false)
+		mod.Name = "Fancy"
+		mod.LocalNotes = broken
+		eqp.AddModifiers(mod)
+		return eqp, mod
+	}
+	weapon := func(e *Entity) *Weapon {
+		trait := addTraitWithFeatures(e, "Claws")
+		w := NewWeapon(trait, true)
+		trait.Weapons = []*Weapon{w}
+		return w
+	}
+	for _, one := range []struct {
+		name  string
+		field string
+		// setup adds the row to the entity, returning it, its primary column and the check of the field that fails.
+		setup func(e *Entity) (node row, column int, check func() string)
+		// hidden is set when what stops the field must not reach the cell, and forPage when the cell is one of a page.
+		hidden  bool
+		forPage bool
+	}{
+		{name: "trait notes", field: "Notes", setup: func(e *Entity) (row, int, func() string) {
+			trait := addTraitWithFeatures(e, "Gadget")
+			trait.LocalNotes = broken
+			return trait, TraitDescriptionColumn, trait.LocalNotesScriptError
+		}},
+		{name: "trait maximum level", field: "Maximum Level", setup: func(e *Entity) (row, int, func() string) {
+			trait := addTraitWithFeatures(e, "Gadget")
+			trait.CanLevel = true
+			trait.Levels = fxp.One
+			trait.MaxLevels = "'many'"
+			return trait, TraitDescriptionColumn, trait.MaxLevelsScriptError
+		}},
+		{
+			name: "trait modifier in effect", field: "Notes of the Odd modifier",
+			setup: func(e *Entity) (row, int, func() string) {
+				trait, mod := traitWithModifier(e)
+				return trait, TraitDescriptionColumn, mod.LocalNotesScriptError
+			},
+		},
+		{
+			name: "disabled trait modifier", field: "Notes of the Odd modifier", hidden: true,
+			setup: func(e *Entity) (row, int, func() string) {
+				trait, mod := traitWithModifier(e)
+				mod.SetDisabled(true)
+				return trait, TraitDescriptionColumn, mod.LocalNotesScriptError
+			},
+		},
+		{name: "skill notes", setup: func(e *Entity) (row, int, func() string) {
+			skill := NewSkill(e, nil, false)
+			skill.Name = "Climbing"
+			skill.LocalNotes = broken
+			e.Skills = append(e.Skills, skill)
+			return skill, SkillDescriptionColumn, skill.LocalNotesScriptError
+		}},
+		{name: "spell notes", setup: func(e *Entity) (row, int, func() string) {
+			spell := addTestSpell(e, "Fireball", fxp.One)
+			spell.LocalNotes = broken
+			return spell, SpellDescriptionColumn, spell.LocalNotesScriptError
+		}},
+		{name: "equipment value", field: "Value", setup: func(e *Entity) (row, int, func() string) {
+			eqp := addCarriedEquipmentWithFeatures(e, "Widget")
+			eqp.BaseValue = "'cheap'"
+			return eqp, EquipmentDescriptionColumn, eqp.BaseValueScriptError
+		}},
+		{name: "equipment weight", field: "Weight", setup: func(e *Entity) (row, int, func() string) {
+			eqp := addCarriedEquipmentWithFeatures(e, "Widget")
+			eqp.BaseWeight = "'heavy'"
+			return eqp, EquipmentDescriptionColumn, eqp.BaseWeightScriptError
+		}},
+		{
+			name: "equipment modifier in effect", field: "Notes of the Fancy modifier",
+			setup: func(e *Entity) (row, int, func() string) {
+				eqp, mod := equipmentWithModifier(e)
+				return eqp, EquipmentDescriptionColumn, mod.LocalNotesScriptError
+			},
+		},
+		{name: "note text", setup: func(e *Entity) (row, int, func() string) {
+			note := NewNote(e, nil, false)
+			note.MarkDown = broken
+			e.Notes = append(e.Notes, note)
+			return note, NoteTextColumn, note.TextScriptError
+		}},
+		{name: "weapon usage notes", field: "Notes", setup: func(e *Entity) (row, int, func() string) {
+			w := weapon(e)
+			w.UsageNotes = broken
+			return w, WeaponDescriptionColumn, w.UsageNotesScriptError
+		}},
+		{
+			name: "trait modifier shown on a weapon", field: "Notes of the Odd modifier",
+			setup: func(e *Entity) (row, int, func() string) {
+				trait, mod := traitWithModifier(e)
+				mod.ShowNotesOnWeapon = true
+				w := NewWeapon(trait, true)
+				trait.Weapons = []*Weapon{w}
+				return w, WeaponDescriptionColumn, mod.LocalNotesScriptError
+			},
+		},
+		{
+			name: "equipment modifier shown on a weapon", field: "Notes of the Fancy modifier",
+			setup: func(e *Entity) (row, int, func() string) {
+				eqp, mod := equipmentWithModifier(e)
+				mod.ShowNotesOnWeapon = true
+				w := NewWeapon(eqp, true)
+				eqp.Weapons = []*Weapon{w}
+				return w, WeaponDescriptionColumn, mod.LocalNotesScriptError
+			},
+		},
+		{
+			name: "trait modifier not shown on a weapon", field: "Notes of the Odd modifier", hidden: true,
+			setup: func(e *Entity) (row, int, func() string) {
+				trait, mod := traitWithModifier(e)
+				w := NewWeapon(trait, true)
+				trait.Weapons = []*Weapon{w}
+				return w, WeaponDescriptionColumn, mod.LocalNotesScriptError
+			},
+		},
+		{name: "weapon damage", field: "Non-Leveled Damage Modifier", setup: func(e *Entity) (row, int, func() string) {
+			w := weapon(e)
+			w.Damage.Base = "'abc'"
+			return w, WeaponDescriptionColumn, func() string { return w.Damage.DiceScriptError(w.Damage.Base) }
+		}},
+		{name: "weapon usage off a page", field: "Notes", setup: func(e *Entity) (row, int, func() string) {
+			w := weapon(e)
+			w.UsageNotes = broken
+			return w, WeaponUsageColumn, w.UsageNotesScriptError
+		}},
+		{
+			name: "weapon usage on a page", field: "Notes", hidden: true, forPage: true,
+			setup: func(e *Entity) (row, int, func() string) {
+				w := weapon(e)
+				w.UsageNotes = broken
+				return w, WeaponUsageColumn, w.UsageNotesScriptError
+			},
+		},
+		{name: "trait modifier row", setup: func(e *Entity) (row, int, func() string) {
+			_, mod := traitWithModifier(e)
+			return mod, TraitModifierDescriptionColumn, mod.LocalNotesScriptError
+		}},
+		{name: "equipment modifier row", setup: func(e *Entity) (row, int, func() string) {
+			_, mod := equipmentWithModifier(e)
+			return mod, EquipmentModifierDescriptionColumn, mod.LocalNotesScriptError
+		}},
+	} {
+		e := NewEntity()
+		node, column, fieldCheck := one.setup(e)
+		SuppressScriptResolveErrorLogging(e.Recalculate)
+		problem := fieldCheck()
+		c.NotEqual("", problem, "%s: the field's own check finds the problem", one.name)
+		want := problem
+		switch {
+		case one.hidden:
+			want = ""
+		case one.field != "":
+			want = one.field + ": " + problem
+		}
+		data := CellData{ForPage: one.forPage}
+		node.CellData(column, &data)
+		c.Equal(want, data.ScriptError, one.name)
+	}
+}
+
 // TestLevelCellsShowRecordedLevel verifies that the level cells show the level the last recalculation recorded rather
 // than computing one of their own: computing a level walks the skills list, which for a sheet with hundreds of spells
 // was most of what every update cost, and the recorded level is what every other reader of a level, from the weapons

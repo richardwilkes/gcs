@@ -328,9 +328,9 @@ func (s *Skill) Clone(from LibraryFile, owner DataOwner, parent *Skill, mode Clo
 		other = NewTechnique(owner, parent, skillName)
 	} else {
 		other = NewSkill(owner, parent, s.Container())
-		other.SetOpen(s.IsOpen())
 	}
 	other.AdjustSource(from, s.SourcedID, mode)
+	other.SetOpen(s.IsOpen())
 	other.ThirdParty = s.ThirdParty
 	other.copyFrom(other, &s.SkillEditData, s.Container(), false, mode, s.IsTechnique())
 	other.Granted = cloneGrantedBy(s.Granted, s, other)
@@ -446,6 +446,7 @@ func (s *Skill) CellData(columnID int, data *CellData) {
 		data.UnsatisfiedReason = s.UnsatisfiedReason
 		data.Tooltip = s.SecondaryText(func(option display.Option) bool { return option.Tooltip() })
 		data.TemplateInfo = s.TemplatePicker.String()
+		data.ScriptError = s.LocalNotesScriptError()
 	case SkillDifficultyColumn:
 		if !s.Container() {
 			data.Type = cell.Text
@@ -1659,7 +1660,21 @@ func (s *Skill) ModifierNotes() string {
 
 // ResolveLocalNotes resolves the local notes, running any embedded scripts to get the final result.
 func (s *Skill) ResolveLocalNotes() string {
-	return ResolveText(EntityFromNode(s), deferredNewScriptSkill(s), s.LocalNotesWithReplacements())
+	return resolveFieldText(s.localNotesScripts())
+}
+
+// LocalNotesScriptError returns what stops the scripts in the local notes from producing a result, one per line, or ""
+// when nothing does. Without an entity, only syntax errors are reported.
+func (s *Skill) LocalNotesScriptError() string {
+	return textScriptError(s.localNotesScripts())
+}
+
+// localNotesScripts returns what ResolveLocalNotes resolves the scripts of the local notes with.
+func (s *Skill) localNotesScripts() (entity *Entity, self ScriptSelfProvider, text string, field *scriptField) {
+	return textFieldScripts(s.LocalNotesWithReplacements(), func() (*Entity, ScriptSelfProvider, *scriptField) {
+		return EntityFromNode(s), deferredNewScriptSkill(s),
+			&scriptField{shown: s.LocalNotes, replacements: s.Replacements}
+	})
 }
 
 // NameableReplacements returns the replacements to be used with Nameables.

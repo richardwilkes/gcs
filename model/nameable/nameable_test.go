@@ -286,6 +286,44 @@ func TestApplyLinked(t *testing.T) {
 	c.Equal("Left: Judo", nameable.ApplyLinked("@hand@: @weapon@", replacements, links))
 }
 
+// SourceOffset maps a byte of what ApplyLinked makes of a string to the byte of the string it was copied from, or to
+// the start of the marker whose replacement or fallback text it is part of, and an offset past the end to the end.
+func TestSourceOffset(t *testing.T) {
+	c := check.New(t)
+	sword := map[string]string{"w": "Broadsword\nand shield"}
+	for _, one := range []struct {
+		str          string
+		replacements map[string]string
+		links        map[string]string
+		offset       int
+		want         int
+	}{
+		{str: "abc", offset: 1, want: 1},
+		{str: "abc", offset: 9, want: 3},
+		{str: "@w@ <script>1 +</script>", replacements: sword, offset: 22, want: 4},
+		{str: "@w@ <script>1 +</script>", replacements: sword, offset: 5, want: 0},
+		{str: "@w@ <script>1 +</script>", replacements: sword, offset: 50, want: 24},
+		{str: `a\@b @w@ c`, replacements: map[string]string{"w": "xy"}, offset: 1, want: 2},
+		{str: `a\@b @w@ c`, replacements: map[string]string{"w": "xy"}, offset: 2, want: 3},
+		{str: `a\@b @w@ c`, replacements: map[string]string{"w": "xy"}, offset: 7, want: 9},
+		{str: `a\b @w@ c`, offset: 2, want: 2},
+		{str: "@Weapon|Sword|Axe@ x", offset: 3, want: 0},
+		{str: "@Weapon|Sword|Axe@ x", offset: 9, want: 19},
+		{str: "@ @ x", offset: 1, want: 1},
+		{str: "@ @ x", offset: 4, want: 4},
+		{
+			str:          "@weapon@!",
+			replacements: map[string]string{"style": "Judo"},
+			links:        map[string]string{"weapon": "style"},
+			offset:       4,
+			want:         8,
+		},
+	} {
+		c.Equal(one.want, nameable.SourceOffset(one.str, one.replacements, one.links, one.offset), "%q at %d", one.str,
+			one.offset)
+	}
+}
+
 // ApplyToList applies each string in turn, keeping their order, and returns nil for an empty list.
 func TestApplyToList(t *testing.T) {
 	c := check.New(t)

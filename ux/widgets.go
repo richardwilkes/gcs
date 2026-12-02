@@ -29,6 +29,8 @@ import (
 	"github.com/richardwilkes/unison/enums/check"
 	"github.com/richardwilkes/unison/enums/mod"
 	"github.com/richardwilkes/unison/enums/paintstyle"
+	"github.com/richardwilkes/unison/enums/role"
+	"github.com/richardwilkes/unison/enums/side"
 )
 
 // Rebuildable defines the methods a rebuildable panel should provide.
@@ -238,7 +240,9 @@ func addPageRefLabelsAndFields[F fieldAccess[string]](parent *unison.Panel, refD
 		highlightData)
 }
 
-func addNotesLabelAndField[F fieldAccess[string]](parent *unison.Panel, fieldData F) {
+// addNotesLabelAndField adds the label and the script field for an item's notes, whose scripts scriptCheck checks, as
+// addScriptField describes.
+func addNotesLabelAndField[F fieldAccess[string]](parent *unison.Panel, fieldData F, scriptCheck func() string) {
 	get, set := modifyingAccessors[string](parent, fieldData)
 	addLabelAndScriptField(parent, nil, "", i18n.Text("Notes"),
 		i18n.Text("These notes may have scripts embedded in them by wrapping each script in <script>your script goes here</script> tags."),
@@ -246,7 +250,7 @@ func addNotesLabelAndField[F fieldAccess[string]](parent *unison.Panel, fieldDat
 		func(value string) {
 			parent.MarkForLayoutAndRedraw()
 			set(value)
-		}, true)
+		}, scriptCheck, true)
 }
 
 func addVTTNotesLabelAndField[F fieldAccess[string]](parent *unison.Panel, fieldData F) {
@@ -520,9 +524,10 @@ func addLabelAndTargetedPopup[T comparable](parent *unison.Panel, targetMgr *Tar
 
 // addLabelAndScriptField adds a label and a script field, as addScriptField does, whose undo title is the label's
 // text.
-func addLabelAndScriptField(parent *unison.Panel, targetMgr *TargetMgr, targetKey, labelText, tooltip string, get func() string, set func(string), includeMarkdownButton bool) *StringField {
+func addLabelAndScriptField(parent *unison.Panel, targetMgr *TargetMgr, targetKey, labelText, tooltip string, get func() string, set func(string), scriptCheck func() string, includeMarkdownButton bool) *StringField {
 	label := addLabel(parent, labelText, "")
-	field := addScriptField(parent, targetMgr, targetKey, labelText, tooltip, get, set, includeMarkdownButton)
+	field := addScriptField(parent, label, targetMgr, targetKey, labelText, tooltip, get, set, scriptCheck,
+		includeMarkdownButton)
 	// The field shares a wrapper with its help buttons, so the label is not its sibling and has to be pointed at.
 	field.Accessibility.LabeledBy = label
 	return field
@@ -782,10 +787,49 @@ func addStringCriteriaPanel(parent *unison.Panel, prefix, notPrefix, subject str
 	return popup, criteriaField
 }
 
-// scriptFieldRow is the panel addScriptField adds: the script field, followed by its guide buttons.
+// scriptErrorMark is the icon markScriptError puts on a label. It draws in the warning color rather than the ink the
+// label draws its text in, so it stands out from the text and isn't dimmed with a disabled label.
+type scriptErrorMark struct {
+	unison.DrawableSVG
+}
+
+// DrawInRect implements unison.Drawable.
+func (m *scriptErrorMark) DrawInRect(canvas *unison.Canvas, rect geom.Rect, sampling *unison.SamplingOptions, _ *unison.Paint) {
+	m.DrawableSVG.DrawInRect(canvas, rect, sampling, unison.ThemeWarning.Paint(canvas, rect, paintstyle.Fill))
+}
+
+// markScriptError shows the mark of a failing script on the given side of the label's text, or removes it.
+func markScriptError(label *unison.Label, marked bool, on side.Enum) {
+	if _, has := label.Drawable.(*scriptErrorMark); has == marked {
+		return
+	}
+	if marked {
+		baseline := label.Font.Baseline()
+		if !label.Text.Empty() {
+			baseline = label.Text.Baseline()
+		}
+		size := xmath.Ceil(baseline)
+		label.Drawable = &scriptErrorMark{SVG: unison.TriangleExclamationSVG, Size: geom.NewSize(size, size)}
+		label.Side = on
+	} else {
+		label.Drawable = nil
+	}
+	// The icon takes room the label didn't have, or gives it back.
+	label.MarkForLayoutRecursivelyUpward()
+	label.MarkForRedraw()
+}
+
+// scriptFieldRow is the panel addScriptField adds: the script field, followed by its guide buttons. It marks the
+// field's label while check reports a problem with the script; see refresh.
 type scriptFieldRow struct {
 	unison.Panel
 	field *StringField
+	label *unison.Label
+	check func() string
+	// message is what check last reported.
+	message string
+	// generation counts the calls to Sync, so that only the last of a burst of them checks the script again.
+	generation int
 }
 
 func (r *scriptFieldRow) scriptField() *StringField {
@@ -797,10 +841,47 @@ func (r *scriptFieldRow) viewOnlyControls() []*unison.Panel {
 	return r.Children()[1:]
 }
 
+// Sync implements Syncer. The script is checked again once scriptEvaluationDelay has passed without another call, if
+// the row is still in a window, so that one that runs away doesn't stall every keystroke.
+func (r *scriptFieldRow) Sync() {
+	r.generation++
+	generation := r.generation
+	unison.InvokeTaskAfter(func() {
+		if generation == r.generation && r.Window() != nil {
+			r.refresh()
+		}
+	}, scriptEvaluationDelay)
+}
+
+// refresh checks the script and, when what check reports has changed, marks the label and makes the message its tooltip
+// while there is a problem, or takes both away. The label is expected to have no tooltip of its own.
+func (r *scriptFieldRow) refresh() {
+	var message string
+	gurps.SuppressScriptResolveErrorLogging(func() { message = r.check() })
+	if message == r.message {
+		return
+	}
+	r.message = message
+	if r.label == nil {
+		return
+	}
+	markScriptError(r.label, message != "", side.Left)
+	if message != "" {
+		r.label.Tooltip = newWrappedTooltip(message)
+		r.label.TooltipImmediate = true
+	} else {
+		r.label.Tooltip = nil
+		r.label.TooltipImmediate = false
+	}
+}
+
 // scriptWidthPrototype is the text a script field is always wide enough to show.
 const scriptWidthPrototype = "floor($basic_speed)"
 
-func addScriptField(parent *unison.Panel, targetMgr *TargetMgr, targetKey, undoTitle, tooltip string, get func() string, set func(string), includeMarkdownButton bool) *StringField {
+// addScriptField adds a script field, followed by its guide buttons. label is the field's leading label, and
+// scriptCheck returns what stops the script from producing a result, or "" when nothing does; a problem marks the
+// label, as refresh describes, and leads the field's description to a screen reader.
+func addScriptField(parent *unison.Panel, label *unison.Label, targetMgr *TargetMgr, targetKey, undoTitle, tooltip string, get func() string, set func(string), scriptCheck func() string, includeMarkdownButton bool) *StringField {
 	var list []unison.Paneler
 	field := NewMultiLineStringField(targetMgr, targetKey, undoTitle, get, set)
 	field.AutoScroll = false
@@ -815,10 +896,16 @@ func addScriptField(parent *unison.Panel, targetMgr *TargetMgr, targetKey, undoT
 	if includeMarkdownButton {
 		list = append(list, NewMarkdownGuideButton())
 	}
-	row := &scriptFieldRow{field: field}
+	row := &scriptFieldRow{field: field, label: label, check: scriptCheck}
 	row.Self = row
 	fillWithSpan(row.AsPanel(), 1, list...)
 	parent.AddChild(row)
+	describeWithHint(field, func() string { return row.message })
+	if label != nil && label.String() == "" {
+		// A label with no text is there only for the mark, which says nothing the field's description doesn't.
+		label.Accessibility.Role = role.None
+	}
+	row.refresh()
 	return field
 }
 

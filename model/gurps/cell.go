@@ -10,6 +10,8 @@
 package gurps
 
 import (
+	"strings"
+
 	"github.com/richardwilkes/gcs/v5/model/gurps/enums/cell"
 	"github.com/richardwilkes/gcs/v5/model/gurps/enums/srcstate"
 	"github.com/richardwilkes/toolbox/v2/i18n"
@@ -109,11 +111,31 @@ type CellData struct {
 	GrantedBy string
 	// Grants says what the grants the node carries did, and is empty for a node that carries none.
 	Grants string
+	// ScriptError lists, one per line, what stopped the scripts of the node and of the modifiers in effect on it, which
+	// for a weapon are those of its owner's whose notes it shows, from producing a result, each line led by the name of
+	// its field on a node with more than one script field. Only the column that describes the node carries it, which
+	// for a weapon listed off a page is its usage.
+	ScriptError string
 	// ForPage is the one input in this struct, set by the caller before invoking a node's CellData method and left
 	// untouched by it. It is true when the cell is shown on a sheet, template or loot page rather than in an editor, a
 	// library list, or a sort-only request. Sheet-only display preferences, such as the decimal places shown for
 	// equipment weights, apply only when it is set.
 	ForPage bool
+}
+
+// appendScriptError appends each line of the message, which says what stopped the scripts of a field from producing a
+// result, led by the field's name when one is given.
+func appendScriptError(lines []string, field, message string) []string {
+	if message == "" {
+		return lines
+	}
+	for line := range strings.SplitSeq(message, "\n") {
+		if field != "" {
+			line = field + ": " + line
+		}
+		lines = append(lines, line)
+	}
+	return lines
 }
 
 func fillTagsCell(data *CellData, tags []string) {

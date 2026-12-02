@@ -17,10 +17,11 @@ import (
 
 // initModifierContainerEditor fills in the editor for a modifier group or choice, which has only what describes the
 // container and, for a choice, what it asks for; a modifier's other fields mean nothing to a container. highlight is
-// what the page reference button looks for on the page, as addPageRefLabelsAndFields describes.
-func initModifierContainerEditor(content *unison.Panel, data *gurps.NodeSyncData, container *gurps.ModifierContainerSyncData, highlight func() string) {
+// what the page reference button looks for on the page, as addPageRefLabelsAndFields describes, and notesCheck checks
+// the scripts of the notes, as addScriptField describes.
+func initModifierContainerEditor(content *unison.Panel, data *gurps.NodeSyncData, container *gurps.ModifierContainerSyncData, highlight, notesCheck func() string) {
 	addNameLabelAndField(content, &data.Name)
-	addNotesLabelAndField(content, &data.LocalNotes)
+	addNotesLabelAndField(content, &data.LocalNotes, notesCheck)
 	if container.IsChoice() {
 		addModifierChoiceField(content, container)
 	}

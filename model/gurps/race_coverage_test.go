@@ -37,4 +37,6 @@ func TestRace(t *testing.T) {
 	t.Run("ClosedStateDuringSettingsInitialization", TestClosedStateDuringSettingsInitialization)
 	t.Run("PrereqListEvaluate", TestPrereqListEvaluate)
 	t.Run("ScriptPrereqStoppedRunsOncePerRecalculation", TestScriptPrereqStoppedRunsOncePerRecalculation)
+	t.Run("ResolveApartIsPerGoroutine", TestResolveApartIsPerGoroutine)
+	t.Run("ResolveApartFindsAbandonedResults", TestResolveApartFindsAbandonedResults)
 }

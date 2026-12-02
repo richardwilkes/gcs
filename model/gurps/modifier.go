@@ -10,12 +10,14 @@
 package gurps
 
 import (
+	"fmt"
 	"maps"
 	"strings"
 
 	"github.com/richardwilkes/gcs/v5/model/gurps/enums/display"
 	"github.com/richardwilkes/gcs/v5/model/gurps/enums/srcstate"
 	"github.com/richardwilkes/gcs/v5/model/nameable"
+	"github.com/richardwilkes/toolbox/v2/i18n"
 	"github.com/richardwilkes/toolbox/v2/tid"
 	"github.com/richardwilkes/toolbox/v2/xreflect"
 )
@@ -135,6 +137,32 @@ func modifierDescriptions[M ModifierNode[M, T], T ModifiableNode[T, M], S ~[]M](
 	return buffer.String()
 }
 
+// appendModifierNotesScriptErrors appends what stops the scripts in the notes of the enabled, non-container modifiers,
+// at any depth, that include accepts, or of all of them when it is nil, from producing a result, each line led by the
+// name of its modifier. An owner's row reports them all, since it names every modifier in effect on it, even one whose
+// notes it leaves out (see HideNotes). Like AnyEnabledNonContainerModifier, it is a plain recursion rather than a
+// Traverse call, since it runs from CellData.
+func appendModifierNotesScriptErrors[M interface {
+	ModifierNode[M, T]
+	LocalNotesScriptError() string
+}, T ModifiableNode[T, M], S ~[]M](lines []string, modifiers S, include func(M) bool) []string {
+	for _, mod := range modifiers {
+		if !mod.Enabled() {
+			continue
+		}
+		if !mod.Container() && (include == nil || include(mod)) {
+			if problem := mod.LocalNotesScriptError(); problem != "" {
+				lines = appendScriptError(lines, fmt.Sprintf(i18n.Text("Notes of the %s modifier"),
+					mod.NameWithReplacements()), problem)
+			}
+		}
+		if mod.HasChildren() {
+			lines = appendModifierNotesScriptErrors(lines, mod.NodeChildren(), include)
+		}
+	}
+	return lines
+}
+
 // fillWithModifierNameableKeys adds the nameable keys of the enabled modifiers, containers included, to m.
 func fillWithModifierNameableKeys[M ModifierNode[M, T], T ModifiableNode[T, M], S ~[]M](modifiers S, m, existing map[string]string) {
 	Traverse(func(mod M) bool {
@@ -231,6 +259,17 @@ func applyOwnerReplacements[T any, PT interface {
 		return s
 	}
 	return nameable.ApplyLinked(s, owner.NameableReplacements(), links)
+}
+
+// ownerScriptField returns the script field that shows s, whose scripts run in what applyOwnerReplacements makes of it.
+func ownerScriptField[T any, PT interface {
+	*T
+	nameable.Accesser
+}](s string, owner PT, links map[string]string) *scriptField {
+	if owner == nil {
+		return nil
+	}
+	return &scriptField{shown: s, replacements: owner.NameableReplacements(), links: links}
 }
 
 // linkedReplacements returns the replacements as a modifier with the links sees them: each of its linked codes takes

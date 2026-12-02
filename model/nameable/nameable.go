@@ -194,6 +194,16 @@ func ApplyLinked(str string, replacements, links map[string]string) string {
 	return compiled(str).applyLinked(replacements, links)
 }
 
+// SourceOffset returns the byte offset in str of where the byte at offset in ApplyLinked(str, replacements, links) came
+// from: the start of its marker for a byte of a marker's replacement or fallback text, and otherwise the byte it was
+// copied from. An offset at or past the end of the result gives len(str).
+func SourceOffset(str string, replacements, links map[string]string, offset int) int {
+	if !strings.ContainsRune(str, MarkerDelimiter) {
+		return min(max(offset, 0), len(str))
+	}
+	return sourceOffset(str, replacements, links, max(offset, 0))
+}
+
 // ApplyToList is Apply for a slice of strings. Returns nil if the slice is empty.
 func ApplyToList(in []string, replacements map[string]string) []string {
 	if len(in) == 0 {

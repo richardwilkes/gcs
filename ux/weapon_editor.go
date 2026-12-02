@@ -82,7 +82,8 @@ func (we *weaponEditor) initWeaponEditor(e *editor[*gurps.Weapon, *gurps.Weapon]
 
 func (we *weaponEditor) addUsageBlock(w *gurps.Weapon, content *unison.Panel) {
 	addLabelAndStringField(content, i18n.Text("Usage"), "", &w.Usage)
-	addNotesLabelAndField(content, &w.UsageNotes)
+	addNotesLabelAndField(content, &w.UsageNotes,
+		func() string { return readApart(w, (*gurps.Weapon).UsageNotesScriptError) })
 }
 
 func (we *weaponEditor) addParryBlock(w *gurps.Weapon, content *unison.Panel) {
@@ -129,6 +130,11 @@ func (we *weaponEditor) addBlockBlock(w *gurps.Weapon, content *unison.Panel) {
 
 func (we *weaponEditor) addDamageBlock(w *gurps.Weapon, content *unison.Panel) {
 	damage := &w.Damage
+	diceScriptError := func(spec *string) func() string {
+		return func() string {
+			return readApart(w, func(edited *gurps.Weapon) string { return edited.Damage.DiceScriptError(*spec) })
+		}
+	}
 	wrapper, _ := addFillWrapper(content, i18n.Text("Damage"), 4)
 	strengthBasis := addPopup(wrapper, filteredDamageOptions(), &damage.StrengthType)
 	strengthBasis.Accessibility.Name = i18n.Text("Damage Strength Basis")
@@ -138,18 +144,21 @@ func (we *weaponEditor) addDamageBlock(w *gurps.Weapon, content *unison.Panel) {
 	addLabelAndDecimalField(wrapper, nil, "", i18n.Text("Multiply ST used for sw or thr damage calculation by"), "",
 		&damage.StrengthMultiplier, fxp.Tenth, fxp.BillionMinusOne)
 
-	wrapper, _ = addFillWrapper(content, "", 2)
+	// The damage modifiers' labels have no text, so a script error's mark stands alone in the label column.
+	wrapper, label := addFillWrapper(content, "", 2)
 	text := i18n.Text("Non-Leveled Damage Modifier")
-	base := addScriptField(wrapper, nil, "", text, text,
+	base := addScriptField(wrapper, label, nil, "", text, text,
 		func() string { return damage.Base },
-		func(s string) { damage.Base = strings.TrimSpace(s) }, false)
+		func(s string) { damage.Base = strings.TrimSpace(s) },
+		diceScriptError(&damage.Base), false)
 	wrapper.AddChild(NewFieldTrailingHint(base, i18n.Text("(unaffected by levels)"), false))
 
-	wrapper, _ = addFillWrapper(content, "", 2)
+	wrapper, label = addFillWrapper(content, "", 2)
 	text = i18n.Text("Leveled Damage Modifier")
-	leveled := addScriptField(wrapper, nil, "", text, text,
+	leveled := addScriptField(wrapper, label, nil, "", text, text,
 		func() string { return damage.BaseLeveled },
-		func(s string) { damage.BaseLeveled = strings.TrimSpace(s) }, false)
+		func(s string) { damage.BaseLeveled = strings.TrimSpace(s) },
+		diceScriptError(&damage.BaseLeveled), false)
 	wrapper.AddChild(NewFieldTrailingHint(leveled, i18n.Text("per level"), false))
 
 	wrapper, _ = addFillWrapper(content, "", 2)
@@ -166,7 +175,7 @@ func (we *weaponEditor) addDamageBlock(w *gurps.Weapon, content *unison.Panel) {
 	wrapper.AddChild(NewFieldTrailingLabel(typeText, false))
 	addStringField(wrapper, text, text, &damage.Type)
 
-	wrapper, _ = addFillWrapper(content, i18n.Text("Fragmentation"), 5)
+	wrapper, label = addFillWrapper(content, i18n.Text("Fragmentation"), 5)
 	text = i18n.Text("Fragmentation Base Damage")
 	var fragArmorDivisor *DecimalField
 	var fragType *StringField
@@ -177,12 +186,13 @@ func (we *weaponEditor) addDamageBlock(w *gurps.Weapon, content *unison.Panel) {
 		fragArmorDivisor.SetEnabled(enabled)
 		fragType.SetEnabled(enabled)
 	}
-	addScriptField(wrapper, nil, "", text, text,
+	addScriptField(wrapper, label, nil, "", text, text,
 		func() string { return damage.Fragmentation },
 		func(s string) {
 			damage.Fragmentation = strings.TrimSpace(s)
 			adjustFragFields()
-		}, false)
+		},
+		diceScriptError(&damage.Fragmentation), false)
 	wrapper.AddChild(NewFieldTrailingLabel(armorDivisor, false))
 	// The fragmentation fields follow the same "Armor Divisor" and "Type" labels the damage fields do, which would
 	// leave a screen reader with two of each, so they are named in full.

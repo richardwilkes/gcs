@@ -782,8 +782,8 @@ func TestPrereqPanelStatus(t *testing.T) {
 	})
 }
 
-// TestPrereqPanelScriptResult checks that the script editor's result line says the outcome, and that changing the
-// description evaluates it again.
+// TestPrereqPanelScriptResult checks that the script editor's result line says the outcome, that changing the
+// description evaluates it again, and that without a sheet to run it against, the script is only compiled.
 func TestPrereqPanelScriptResult(t *testing.T) {
 	c := check.New(t)
 	screen, _ := uxtest.StartHeadlessWorkspace(t, c)
@@ -825,6 +825,22 @@ func TestPrereqPanelScriptResult(t *testing.T) {
 	})
 	waitForEvaluation(screen)
 	c.Equal(1, evaluations, "changing the description evaluates the script again")
+
+	screen.Do(func() {
+		none := gurps.NewPrereqList()
+		evaluate := newPrereqPanel(nil, &none, prereq.TypesForNonEquipment, false).
+			scriptOptions(gurps.NewScriptPrereq()).Evaluate
+		c.True(evaluate != nil, "without a sheet, there is still a result line")
+		if evaluate == nil {
+			return
+		}
+		status, text := evaluate("1 +")
+		c.Equal(gurps.CheckFailed, status)
+		c.HasPrefix(text, "Couldn't run: ", "a syntax error says the script couldn't run")
+		status, text = evaluate(`throw new Error("boom")`)
+		c.Equal(gurps.CheckSkipped, status)
+		c.Equal("No syntax errors. It runs only on a character sheet.", text, "a script that compiles isn't run")
+	})
 }
 
 // TestPrereqPanelDragAndDrop checks where a dragged prerequisite goes before, after or into what it is dropped on, that

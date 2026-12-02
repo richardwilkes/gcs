@@ -423,6 +423,82 @@ func TestAttributeBonusTooltipThresholdSources(t *testing.T) {
 		st.BonusTooltip(), "a threshold with no state is named nonetheless")
 }
 
+// TestAttributeScriptErrorNamesEachField verifies that an attribute reports what stops the script of its base value and
+// those of the value and explanation of each of its pool's thresholds, as each field's own check reports it, led by the
+// field's name, and that the checks resolve the scripts as the sheet does: once the sheet has resolved them, checking
+// them runs nothing again, even while the features of the pool's current threshold, which a pool's base and thresholds
+// are found without, are in effect.
+func TestAttributeScriptErrorNamesEachField(t *testing.T) {
+	c := check.New(t)
+	for _, one := range []struct {
+		name  string
+		field string
+		// set breaks one of the fields, returning its own check.
+		set func(def *AttributeDef, tired *PoolThreshold, fp *Attribute) func() string
+	}{
+		{
+			name: "base", field: "Base Value",
+			set: func(def *AttributeDef, _ *PoolThreshold, fp *Attribute) func() string {
+				def.Base = "'lots'"
+				return func() string { return def.BaseScriptError(fp) }
+			},
+		},
+		{
+			name: "threshold value", field: "Tired threshold",
+			set: func(_ *AttributeDef, tired *PoolThreshold, fp *Attribute) func() string {
+				tired.Value = "'low'"
+				return func() string { return tired.ThresholdScriptError(fp) }
+			},
+		},
+		{
+			name: "threshold explanation", field: "Tired explanation",
+			set: func(_ *AttributeDef, tired *PoolThreshold, fp *Attribute) func() string {
+				tired.Explanation = `<script>throw new Error("boom")</script>`
+				return func() string { return tired.ExplanationScriptError(fp) }
+			},
+		},
+		{
+			name: "unnamed threshold value", field: "Unnamed Threshold threshold",
+			set: func(_ *AttributeDef, tired *PoolThreshold, fp *Attribute) func() string {
+				tired.State = ""
+				tired.Value = "'low'"
+				return func() string { return tired.ThresholdScriptError(fp) }
+			},
+		},
+		{
+			name: "unnamed threshold explanation", field: "Unnamed Threshold explanation",
+			set: func(_ *AttributeDef, tired *PoolThreshold, fp *Attribute) func() string {
+				tired.State = ""
+				tired.Explanation = `<script>throw new Error("boom")</script>`
+				return func() string { return tired.ExplanationScriptError(fp) }
+			},
+		},
+	} {
+		e := NewEntity()
+		fp := e.Attributes.Set[FatiguePointsID]
+		def := fp.AttributeDef()
+		fieldCheck := one.set(def, poolThreshold(e, FatiguePointsID, "Tired"), fp)
+		fp.Damage = fxp.Ten
+		var current *PoolThreshold
+		SuppressScriptResolveErrorLogging(func() {
+			e.Recalculate()
+			current = fp.CurrentThreshold()
+			def.BaseValue(fp)
+			for _, threshold := range def.Thresholds {
+				threshold.Threshold(fp)
+				threshold.ResolveExplanation(fp)
+			}
+		})
+		c.NotEqual(0, len(current.Features), "%s: the pool is at a threshold with features", one.name)
+		resolved := len(e.scriptCache)
+		got := fp.ScriptError()
+		c.Equal(resolved, len(e.scriptCache), "%s: checking ran nothing the sheet had not resolved", one.name)
+		problem := fieldCheck()
+		c.NotEqual("", problem, "%s: the field's own check finds the problem", one.name)
+		c.Equal(one.field+": "+problem, got, one.name)
+	}
+}
+
 // TestAttributeSetMaximum verifies that setting an attribute's maximum sets its adjustment to what the maximum lacks
 // once the base and the bonus the attribute has are counted, and that an attribute that holds whole numbers takes no
 // fraction of one, which its maximum would hide while its point cost counted it, nor a fraction of a level when its

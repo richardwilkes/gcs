@@ -288,6 +288,7 @@ func (e *EquipmentModifier) CellData(columnID int, data *CellData) {
 		data.Primary = e.NameWithReplacements()
 		data.Secondary = e.SecondaryText(func(option display.Option) bool { return option.Inline() })
 		data.Tooltip = e.SecondaryText(func(option display.Option) bool { return option.Tooltip() })
+		data.ScriptError = e.LocalNotesScriptError()
 		fillModifierChoiceCell(e, data)
 	case EquipmentModifierTechLevelColumn:
 		if !e.Container() {
@@ -394,7 +395,23 @@ func (e *EquipmentModifier) ShowsInTitle() bool {
 
 // ResolveLocalNotes resolves the local notes, running any embedded scripts to get the final result.
 func (e *EquipmentModifier) ResolveLocalNotes() string {
-	return ResolveText(EntityFromNode(e), deferredNewScriptEquipmentModifier(e), e.LocalNotesWithReplacements())
+	return resolveFieldText(e.localNotesScripts())
+}
+
+// LocalNotesScriptError returns what stops the scripts in the local notes from producing a result, one per line, or ""
+// when nothing does. Without an entity, only syntax errors are reported.
+func (e *EquipmentModifier) LocalNotesScriptError() string {
+	return textScriptError(e.localNotesScripts())
+}
+
+// localNotesScripts returns what ResolveLocalNotes resolves the scripts of the local notes with.
+func (e *EquipmentModifier) localNotesScripts() (entity *Entity, self ScriptSelfProvider, text string,
+	field *scriptField,
+) {
+	return textFieldScripts(e.LocalNotesWithReplacements(), func() (*Entity, ScriptSelfProvider, *scriptField) {
+		return EntityFromNode(e), deferredNewScriptEquipmentModifier(e),
+			ownerScriptField(e.LocalNotes, e.equipment, e.nameableLinks())
+	})
 }
 
 // ShowsNotesOnWeapon returns true if the modifier's notes are to be shown on the weapons of the equipment it belongs

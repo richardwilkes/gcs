@@ -154,12 +154,14 @@ func newLeveledWeapon(levels int) *gurps.Weapon {
 // TestWeaponDamageSpecIsScriptOrCompleteDice verifies that a damage field is only treated as a plain dice
 // specification when the dice grammar consumes all of it. The dice parser stops at the first character it cannot use
 // and silently discards the remainder, so a script expression written without spaces (which is how anyone writing
-// arithmetic naturally writes it) must not be truncated to the dice specification it happens to start with.
+// arithmetic naturally writes it) must not be truncated to the dice specification it happens to start with. The
+// field's check reports nothing for either, but reports a script that won't run or whose result isn't dice.
 func TestWeaponDamageSpecIsScriptOrCompleteDice(t *testing.T) {
 	c := check.New(t)
 	for i, one := range []struct {
 		base     string
 		expected string
+		problem  string
 	}{
 		// Script expressions that start with something the dice parser would happily consume. Truncating instead of
 		// evaluating these would yield "2 cr", "9 cr", "4 cr" and "3 cr", respectively.
@@ -179,10 +181,14 @@ func TestWeaponDamageSpecIsScriptOrCompleteDice(t *testing.T) {
 		{base: "3", expected: "3 cr"},
 		{base: "-2", expected: "-2 cr"},
 		{base: "0", expected: "cr"},
+		// A script that can't produce dice leaves no base dice, and its check says why.
+		{base: "2*(", expected: "cr", problem: "SyntaxError: Unexpected end of input at 1:4"},
+		{base: "'abc'", expected: "cr", problem: `The script's result, "abc", is not dice`},
 	} {
 		w := newWeaponWithBonuses(false)
 		w.Damage.Base = one.base
 		c.Equal(one.expected, w.Damage.ResolvedDamage(nil), "test %d (%s)", i, one.base)
+		c.Equal(one.problem, w.Damage.DiceScriptError(one.base), "test %d (%s)", i, one.base)
 	}
 }
 

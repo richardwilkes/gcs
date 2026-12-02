@@ -296,6 +296,7 @@ func (t *TraitModifier) CellData(columnID int, data *CellData) {
 		data.Primary = t.NameWithReplacements()
 		data.Secondary = t.SecondaryText(func(option display.Option) bool { return option.Inline() })
 		data.Tooltip = t.SecondaryText(func(option display.Option) bool { return option.Tooltip() })
+		data.ScriptError = t.LocalNotesScriptError()
 		fillModifierChoiceCell(t, data)
 	case TraitModifierCostColumn:
 		if !t.Container() {
@@ -494,7 +495,23 @@ func (t *TraitModifier) ShowsInTitle() bool {
 
 // ResolveLocalNotes resolves the local notes, running any embedded scripts to get the final result.
 func (t *TraitModifier) ResolveLocalNotes() string {
-	return ResolveText(EntityFromNode(t), deferredNewScriptTraitModifier(t), t.LocalNotesWithReplacements())
+	return resolveFieldText(t.localNotesScripts())
+}
+
+// LocalNotesScriptError returns what stops the scripts in the local notes from producing a result, one per line, or ""
+// when nothing does. Without an entity, only syntax errors are reported.
+func (t *TraitModifier) LocalNotesScriptError() string {
+	return textScriptError(t.localNotesScripts())
+}
+
+// localNotesScripts returns what ResolveLocalNotes resolves the scripts of the local notes with.
+func (t *TraitModifier) localNotesScripts() (entity *Entity, self ScriptSelfProvider, text string,
+	field *scriptField,
+) {
+	return textFieldScripts(t.LocalNotesWithReplacements(), func() (*Entity, ScriptSelfProvider, *scriptField) {
+		return EntityFromNode(t), deferredNewScriptTraitModifier(t),
+			ownerScriptField(t.LocalNotes, t.trait, t.nameableLinks())
+	})
 }
 
 // ShowsNotesOnWeapon returns true if the modifier's notes are to be shown on the weapons of the trait it belongs to.

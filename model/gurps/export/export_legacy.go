@@ -766,7 +766,7 @@ type legacyNodeKeys struct {
 	notes func() string
 	// modifierNotes returns the node's modifier notes, used by the DESCRIPTION and DESCRIPTION_MODIFIER_NOTES* keys.
 	modifierNotes func() string
-	// modifierNotesFor returns the local notes of the node's active modifier with the given name, used by the
+	// modifierNotesFor returns the resolved local notes of the node's active modifier with the given name, used by the
 	// MODIFIER_NOTES_FOR_* keys.
 	modifierNotesFor func(name string) string
 }
@@ -857,7 +857,7 @@ func (ex *legacyExporter) processTraitLoop(buffer []byte, f func(*gurps.Trait) b
 				modifierNotes: t.ModifierNotes,
 				modifierNotesFor: func(name string) string {
 					if mod := t.ActiveModifierFor(name); mod != nil {
-						return mod.LocalNotesWithReplacements()
+						return mod.ResolveLocalNotes()
 					}
 					return ""
 				},
@@ -991,7 +991,7 @@ func (ex *legacyExporter) processEquipmentLoop(buffer []byte, carried bool) {
 				modifierNotes: eqp.ModifierNotes,
 				modifierNotesFor: func(name string) string {
 					if mod := eqp.ActiveModifierFor(name); mod != nil {
-						return mod.LocalNotesWithReplacements()
+						return mod.ResolveLocalNotes()
 					}
 					return ""
 				},

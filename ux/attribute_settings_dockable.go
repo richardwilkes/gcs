@@ -21,7 +21,10 @@ import (
 	"github.com/richardwilkes/unison"
 )
 
-var _ GroupedCloser = &attributeSettingsDockable{}
+var (
+	_ GroupedCloser   = &attributeSettingsDockable{}
+	_ SheetSourceUser = &attributeSettingsDockable{}
+)
 
 type attributeSettingsDockable struct {
 	undoableSettingsDockable[*gurps.AttributeDefs]
@@ -285,6 +288,32 @@ func (d *attributeSettingsDockable) Entity() *gurps.Entity {
 		return d.owner.Entity()
 	}
 	return nil
+}
+
+// checkScript returns what check reports for the attribute with the ID on the sheet whose attributes these are, as it
+// would be with the definitions held here applied (see gurps.ResolveWithAttributeDefs), so that the scripts of the
+// definitions see the attributes those define. For the defaults, which have no sheet, check is handed nil.
+func (d *attributeSettingsDockable) checkScript(id string, check func(attr *gurps.Attribute) string) string {
+	entity := d.Entity()
+	if entity == nil {
+		return check(nil)
+	}
+	return gurps.ResolveWithAttributeDefs(entity, d.model,
+		func(attrs *gurps.Attributes) string { return check(attrs.Set[id]) })
+}
+
+// SheetChanged implements SheetSourceUser. The scripts of the definitions are checked against the sheet they belong to
+// (see checkScript), so a change to that sheet has them checked again.
+func (d *attributeSettingsDockable) SheetChanged(sheet *Sheet) {
+	if entity := d.Entity(); entity == nil || entity != sheet.Entity() {
+		return
+	}
+	d.content.HasInSelfOrDescendants(func(p *unison.Panel) bool {
+		if row, ok := p.Self.(*scriptFieldRow); ok {
+			row.Sync()
+		}
+		return false
+	})
 }
 
 // moveAttributeDef moves the definition to the given insertion position among the definitions, renumbering them to

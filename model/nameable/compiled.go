@@ -12,6 +12,7 @@ package nameable
 import (
 	"strings"
 	"sync"
+	"unicode/utf8"
 )
 
 // compiledPart is one piece of a compiled string: literal text, or a marker identified by its key along with the text
@@ -42,38 +43,105 @@ func compileText(str string) *compiledText {
 		}
 	}
 	for _, part := range ExtractParts(str, MarkerDelimiter, MarkerDelimiter) {
-		if !part.Placeholder {
-			// Unescape any escaped marker delimiters, so a literal "\@" the user typed to keep an '@' out of marker
-			// detection displays as a plain '@' rather than surfacing the escape itself.
-			literal.WriteString(UnescapeRunes(part.Value, MarkerDelimiter))
-			continue
-		}
-		m, ok := NewMarker(UnescapeRunes(part.Value, MarkerDelimiter))
-		if !ok {
-			// Marker parsing failed, so the original text goes back out with its delimiters.
-			literal.WriteRune(MarkerDelimiter)
-			literal.WriteString(part.Value)
-			literal.WriteRune(MarkerDelimiter)
+		cp := compilePart(part)
+		if cp.key == "" {
+			literal.WriteString(cp.text)
 			continue
 		}
 		flush()
-		// An unresolved marker is rendered in its compact form, "@Label@", keeping the '@' wrapper so displayed text
-		// still visibly flags it as unresolved. A legacy "Label: text" marker with no example list keeps its full
-		// text instead, since that text often carries meaning the label alone does not, such as "Who: A deity".
-		var fallback strings.Builder
-		fallback.WriteRune(MarkerDelimiter)
-		if m.Legacy && len(m.Options) == 0 {
-			fallback.WriteString(m.Raw)
-		} else {
-			fallback.WriteString(m.Label) // We do not escape markers here by design
-		}
-		fallback.WriteRune(MarkerDelimiter)
-		key := m.Key()
-		ct.parts = append(ct.parts, compiledPart{key: key, text: fallback.String()})
-		ct.keys = append(ct.keys, key)
+		ct.parts = append(ct.parts, cp)
+		ct.keys = append(ct.keys, cp.key)
 	}
 	flush()
 	return &ct
+}
+
+// compilePart returns what a part ExtractParts found becomes: the literal text it stands for, or its marker.
+func compilePart(part Part) compiledPart {
+	if !part.Placeholder {
+		// Unescape any escaped marker delimiters, so a literal "\@" the user typed to keep an '@' out of marker
+		// detection displays as a plain '@' rather than surfacing the escape itself.
+		return compiledPart{text: UnescapeRunes(part.Value, MarkerDelimiter)}
+	}
+	m, ok := NewMarker(UnescapeRunes(part.Value, MarkerDelimiter))
+	if !ok {
+		// Marker parsing failed, so the original text goes back out with its delimiters.
+		return compiledPart{text: string(MarkerDelimiter) + part.Value + string(MarkerDelimiter)}
+	}
+	// An unresolved marker is rendered in its compact form, "@Label@", keeping the '@' wrapper so displayed text
+	// still visibly flags it as unresolved. A legacy "Label: text" marker with no example list keeps its full
+	// text instead, since that text often carries meaning the label alone does not, such as "Who: A deity".
+	var fallback strings.Builder
+	fallback.WriteRune(MarkerDelimiter)
+	if m.Legacy && len(m.Options) == 0 {
+		fallback.WriteString(m.Raw)
+	} else {
+		fallback.WriteString(m.Label) // We do not escape markers here by design
+	}
+	fallback.WriteRune(MarkerDelimiter)
+	return compiledPart{key: m.Key(), text: fallback.String()}
+}
+
+// sourceOffset returns the byte offset in str of where the byte at offset in what applyLinked makes of the compiled str
+// came from; see SourceOffset.
+func sourceOffset(str string, replacements, links map[string]string, offset int) int {
+	delimiterLen := utf8.RuneLen(MarkerDelimiter)
+	raw, out := 0, 0
+	for _, part := range ExtractParts(str, MarkerDelimiter, MarkerDelimiter) {
+		start := raw
+		raw += len(part.Value)
+		if part.Placeholder {
+			raw += 2 * delimiterLen
+		}
+		cp := compilePart(part)
+		if cp.key != "" {
+			if r, ok := replacements[linkedKey(cp.key, links)]; ok {
+				cp.text = r
+			}
+			if offset < out+len(cp.text) {
+				return start
+			}
+		} else if offset < out+len(cp.text) {
+			if part.Placeholder {
+				// A marker that failed to parse is copied as it is.
+				return start + offset - out
+			}
+			return start + unescapedSourceOffset(part.Value, offset-out)
+		}
+		out += len(cp.text)
+	}
+	return len(str)
+}
+
+// unescapedSourceOffset returns the byte offset in the text of where the byte at offset in UnescapeRunes(text,
+// MarkerDelimiter) came from, which, as MarkerDelimiter has no reserved letter, drops only the escape ahead of each
+// escaped delimiter.
+func unescapedSourceOffset(text string, offset int) int {
+	out := 0
+	escape := -1
+	for i, r := range text {
+		if escape < 0 && r == EscapeRune {
+			escape = i
+			continue
+		}
+		if escape >= 0 {
+			if r != MarkerDelimiter {
+				if offset < out+utf8.RuneLen(EscapeRune) {
+					return escape
+				}
+				out += utf8.RuneLen(EscapeRune)
+			}
+			escape = -1
+		}
+		out += utf8.RuneLen(r)
+		if offset < out {
+			return i
+		}
+	}
+	if escape >= 0 {
+		return escape
+	}
+	return len(text)
 }
 
 // apply returns the text with each marker replaced by its replacement, or by its fallback text when there is none.
