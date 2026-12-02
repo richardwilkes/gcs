@@ -19,6 +19,7 @@ import (
 	"github.com/richardwilkes/gcs/v5/model/criteria"
 	"github.com/richardwilkes/gcs/v5/model/fxp"
 	"github.com/richardwilkes/gcs/v5/model/gurps/enums/feature"
+	"github.com/richardwilkes/gcs/v5/model/gurps/enums/progression"
 	"github.com/richardwilkes/gcs/v5/model/gurps/enums/wsel"
 	"github.com/richardwilkes/gcs/v5/model/gurps/enums/wswitch"
 	"github.com/richardwilkes/gcs/v5/model/nameable"
@@ -28,6 +29,11 @@ import (
 )
 
 var _ Bonus = &WeaponBonus{}
+
+// extremeDamageBonusDice is the most dice a per-die damage bonus of the Brawling or Karate skill, or of the Sport form
+// of either, counts under the Extreme Damage progression, which caps them at the +7 and +14 its article suggests
+// (PY34:24).
+var extremeDamageBonusDice = fxp.Seven
 
 // addWeaponPercentBonus returns value increased by the given percentage of itself, with the increment floored (i.e.
 // rounded toward negative infinity, so a -1.5 increment becomes -2). A percent of 0 returns value unchanged. This is
@@ -174,6 +180,25 @@ func (w *WeaponBonus) resolveDieCount(dieCount dieCountFunc) fxp.Int {
 	return dieCount()
 }
 
+// countedDice returns how many of the given dice a per-die bonus counts: all of them, except that under the Extreme
+// Damage progression a damage bonus of the Brawling or Karate skill, or of the Sport form of either, counts no more
+// than extremeDamageBonusDice.
+func (w *WeaponBonus) countedDice(dieCount fxp.Int) fxp.Int {
+	if dieCount <= extremeDamageBonusDice || w.Type != feature.WeaponBonus {
+		return dieCount
+	}
+	sk, ok := w.Owner().(*Skill)
+	if !ok || sk == nil || SheetSettingsFor(EntityFromNode(sk)).DamageProgression != progression.ExtremeDamage {
+		return dieCount
+	}
+	switch strings.ToLower(sk.NameWithReplacements()) {
+	case "brawling", "brawling sport", "karate", "karate sport":
+		return extremeDamageBonusDice
+	default:
+		return dieCount
+	}
+}
+
 // adjusted returns the dice and the amount adjusted for the given die count and leveled owner, both scaled by the one
 // factor those produce. Taking them as parameters rather than reading the DieCount/LeveledOwner scratch fields lets
 // callers compute the adjusted values without mutating the shared bonus, which is not safe when the bonus may be read
@@ -186,16 +211,16 @@ func (w *WeaponBonus) adjusted(dieCount fxp.Int, leveledOwner LeveledOwner) (d B
 	return w.Dice.scaled(factor), w.Amount.Mul(factor)
 }
 
-// scaleFactor returns the factor the bonus is multiplied by: the die count when the bonus is per-die and the leveled
-// owner's level when it is per-level. It reports false when either of those is negative, in which case the bonus
-// contributes nothing.
+// scaleFactor returns the factor the bonus is multiplied by: the dice it counts (see countedDice) when the bonus is
+// per-die and the leveled owner's level when it is per-level. It reports false when the die count or the level is
+// negative, in which case the bonus contributes nothing.
 func (w *WeaponBonus) scaleFactor(dieCount fxp.Int, leveledOwner LeveledOwner) (fxp.Int, bool) {
 	factor := fxp.One
 	if w.PerDie {
 		if dieCount < 0 {
 			return 0, false
 		}
-		factor = factor.Mul(dieCount)
+		factor = factor.Mul(w.countedDice(dieCount))
 	}
 	if w.PerLevel {
 		if leveledOwner == nil {
@@ -253,7 +278,13 @@ func (w *WeaponBonus) addToTooltip(dieCount fxp.Int, leveledOwner LeveledOwner, 
 				amt += "%"
 				adjustedAmt += "%"
 			}
+			counted := w.countedDice(dieCount)
+			limited := w.PerDie && counted != dieCount
 			switch {
+			case limited && w.PerLevel:
+				fmt.Fprintf(&buf, i18n.Text("%s (%s per die for at most %s dice, per level)"), adjustedAmt, amt, counted)
+			case limited:
+				fmt.Fprintf(&buf, i18n.Text("%s (%s per die for at most %s dice)"), adjustedAmt, amt, counted)
 			case w.PerDie && w.PerLevel:
 				fmt.Fprintf(&buf, i18n.Text("%s (%s per die, per level)"), adjustedAmt, amt)
 			case w.PerDie:

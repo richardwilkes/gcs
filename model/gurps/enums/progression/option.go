@@ -158,6 +158,15 @@ func (enum Option) Thrust(strength int) dice.Dice {
 		return Tbone2.Swing(int(math.Ceil(float64(strength) * 2 / 3)))
 	case Tbone2Clean:
 		return Tbone2Clean.Swing(int(math.Ceil(float64(strength) * 2 / 3)))
+	case ExtremeDamage:
+		if strength < 22 {
+			return BasicSet.Thrust(strength)
+		}
+		return dice.Dice{
+			Count:      strength/2 - 9,
+			Sides:      6,
+			Multiplier: 1,
+		}
 	default:
 		return BasicSet.Thrust(strength)
 	}
@@ -231,6 +240,15 @@ func (enum Option) Swing(strength int) dice.Dice {
 		return Tbone1.Thrust(strength)
 	case Tbone2Clean:
 		return Tbone1Clean.Thrust(strength)
+	case ExtremeDamage:
+		if strength < 22 {
+			return BasicSet.Swing(strength)
+		}
+		return dice.Dice{
+			Count:      strength/2 - 7,
+			Sides:      6,
+			Multiplier: 1,
+		}
 	default:
 		return BasicSet.Swing(strength)
 	}

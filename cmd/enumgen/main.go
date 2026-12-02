@@ -1490,6 +1490,10 @@ var allEnums = []*enumInfo{
 				Key: "phoenix_flame_d3",
 				Alt: "*From a [house rule](https://github.com/richardwilkes/gcs/pull/393) that uses d3s instead of d6s for damage*",
 			},
+			{
+				Key: "extreme_damage",
+				Alt: "*From [Pyramid 3-34, page 24](PY34:24)*",
+			},
 		},
 	},
 	{

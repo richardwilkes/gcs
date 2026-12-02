@@ -238,6 +238,7 @@ Choose how damage scales with Strength.
 | **T Bone's New Damage for ST (option 2)**                     | The same table read one column lower: thrust is 1d per 15 ST and swing is 1d per 10 ST (the Small and Medium columns). ST 10 matches Basic Set at 1d-2 thrust and 1d swing, but damage rises more slowly above that.                                     |
 | **T Bone's New Damage for ST (option 2, cleaned)**            | Option 2 with the same replacements as option 1, cleaned.                                                                                                                                                                                                |
 | **Phoenix Flame D3**                                          | A house-rule that uses d3s instead of d6s for damage.                                                                                                                                                                                                    |
+| **Extreme Damage**                                            | An optional rule from [PY34:24](PY34:24) for superhuman ST: from ST 22, thrust is (ST/2)-9 dice and swing is (ST/2)-7 dice. The per-die damage bonuses of Brawling, Karate and their Sport forms count no more than 7 dice, capping them at +7 and +14.  |
 
 ## Sheet layout
 

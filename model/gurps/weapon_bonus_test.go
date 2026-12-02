@@ -17,8 +17,10 @@ import (
 	"github.com/richardwilkes/gcs/v5/model/fxp"
 	"github.com/richardwilkes/gcs/v5/model/gurps/attack"
 	"github.com/richardwilkes/gcs/v5/model/gurps/enums/feature"
+	"github.com/richardwilkes/gcs/v5/model/gurps/enums/progression"
 	"github.com/richardwilkes/gcs/v5/model/gurps/enums/selector"
 	"github.com/richardwilkes/gcs/v5/model/gurps/enums/skillsel"
+	"github.com/richardwilkes/gcs/v5/model/gurps/enums/stdmg"
 	"github.com/richardwilkes/gcs/v5/model/gurps/enums/wsel"
 	"github.com/richardwilkes/gcs/v5/model/jio"
 	"github.com/richardwilkes/toolbox/v2/check"
@@ -88,6 +90,45 @@ func TestWeaponBonusPerDieAndPerLevel(t *testing.T) {
 	var tooltip xbytes.InsertBuffer
 	c.Equal("9", w.ResolvedAccuracy(&tooltip).String(), "+1 per die and level on 2d at level 3 raises Acc 3 to 9")
 	c.Equal("\nGadget 3 [+6 (+1 per die, per level) to accuracy]", tooltip.String())
+}
+
+// TestWeaponBonusPerDieLimitUnderExtremeDamage verifies that the per-die damage bonuses of the Brawling and Karate
+// skills and their Sport forms count no more than 7 dice under the Extreme Damage progression, that the tooltip says
+// so, and that other skills and other progressions are left alone.
+func TestWeaponBonusPerDieLimitUnderExtremeDamage(t *testing.T) {
+	c := check.New(t)
+	for _, tc := range []struct {
+		prog    progression.Option
+		skill   string
+		amount  fxp.Int
+		want    string
+		tooltip string
+	}{
+		{progression.ExtremeDamage, "Brawling", fxp.One, "41d+7 cr", "+7 (+1 per die for at most 7 dice)"},
+		{progression.ExtremeDamage, "Brawling Sport", fxp.One, "41d+7 cr", "+7 (+1 per die for at most 7 dice)"},
+		{progression.ExtremeDamage, "Karate", fxp.Two, "41d+14 cr", "+14 (+2 per die for at most 7 dice)"},
+		{progression.ExtremeDamage, "Karate Sport", fxp.Two, "41d+14 cr", "+14 (+2 per die for at most 7 dice)"},
+		{progression.ExtremeDamage, "Boxing", fxp.One, "41d+41 cr", "+41 (+1 per die)"},
+		{progression.BasicSet, "Brawling", fxp.One, "11d+11 cr", "+11 (+1 per die)"},
+	} {
+		e := NewEntity()
+		e.SheetSettings.DamageProgression = tc.prog
+		e.Attributes.Set[StrengthID].SetMaximum(fxp.Hundred)
+		bonus := NewWeaponBonus(feature.WeaponBonus)
+		bonus.NameCriteria.Qualifier = tc.skill
+		bonus.Amount = tc.amount
+		bonus.PerDie = true
+		addSkill(e, tc.skill, fxp.One).Features = Features{bonus}
+		fist := addTraitWithFeatures(e, "Fist")
+		punch := NewWeapon(fist, true)
+		punch.Damage.StrengthType = stdmg.Thrust
+		punch.Defaults = []*SkillDefault{newSkillDefaultTo(tc.skill, "", true, 0)}
+		fist.Weapons = []*Weapon{punch}
+		e.Recalculate()
+		var tooltip xbytes.InsertBuffer
+		c.Equal(tc.want, punch.Damage.ResolvedDamage(&tooltip), "%s under %s", tc.skill, tc.prog.Key())
+		c.Equal("\n"+tc.skill+" ["+tc.tooltip+" to damage]", tooltip.String(), "%s under %s", tc.skill, tc.prog.Key())
+	}
 }
 
 // damageTypeSelectors holds a damage bonus, a skill bonus and an armor divisor override that select weapons as the

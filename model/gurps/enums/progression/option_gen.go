@@ -30,6 +30,7 @@ const (
 	Tbone2
 	Tbone2Clean
 	PhoenixFlameD3
+	ExtremeDamage
 )
 
 // DefaultOption is the default value.
@@ -39,7 +40,7 @@ const DefaultOption Option = BasicSet
 const FirstOption Option = BasicSet
 
 // LastOption is the last valid value.
-const LastOption Option = PhoenixFlameD3
+const LastOption Option = ExtremeDamage
 
 // Options holds all possible values.
 var Options = []Option{
@@ -54,6 +55,7 @@ var Options = []Option{
 	Tbone2,
 	Tbone2Clean,
 	PhoenixFlameD3,
+	ExtremeDamage,
 }
 
 // Option controls how Thrust and Swing are calculated.
@@ -92,6 +94,8 @@ func (enum Option) Key() string {
 		return "tbone_2_clean"
 	case PhoenixFlameD3:
 		return "phoenix_flame_d3"
+	case ExtremeDamage:
+		return "extreme_damage"
 	default:
 		return DefaultOption.Key()
 	}
@@ -122,6 +126,8 @@ func (enum Option) String() string {
 		return i18n.Text(`T Bone's New Damage for ST (option 2, cleaned)`)
 	case PhoenixFlameD3:
 		return i18n.Text(`Phoenix Flame D3`)
+	case ExtremeDamage:
+		return i18n.Text(`Extreme Damage`)
 	default:
 		return DefaultOption.String()
 	}
@@ -152,6 +158,8 @@ func (enum Option) AltString() string {
 		return i18n.Text(`*Option 2 with 2d-2 replaced by 1d+1 and 1d+3 by 2d-1, and likewise for more dice. From [T Bone's Games Diner](https://www.gamesdiner.com/rules-nugget-gurps-new-damage-for-st/)*`)
 	case PhoenixFlameD3:
 		return i18n.Text(`*From a [house rule](https://github.com/richardwilkes/gcs/pull/393) that uses d3s instead of d6s for damage*`)
+	case ExtremeDamage:
+		return i18n.Text(`*From [Pyramid 3-34, page 24](PY34:24)*`)
 	default:
 		return DefaultOption.AltString()
 	}
