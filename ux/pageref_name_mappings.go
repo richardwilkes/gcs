@@ -211,6 +211,7 @@ var PageRefKeyNameMappings = map[string]string{
 	"LW":      "Locations: Worminghall",
 	"M":       "Magic",
 	"MA":      "Martial Arts",
+	"MABS":    "Martial Arts: The Bolognese School",
 	"MAFCCS":  "Martial Arts: Fairbairn Close Combat Systems",
 	"MAG":     "Martial Arts: Gladiators",
 	"MAS":     "Magic: Artillery Spells",
