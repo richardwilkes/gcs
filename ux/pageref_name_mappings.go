@@ -98,6 +98,7 @@ var PageRefKeyNameMappings = map[string]string{
 	"DFC":     "Dungeon Fantasy Collected",
 	"DFCG":    "Dungeon Fantasy Career Guide 2020 Edition",
 	"DFDB":    "Dungeon Fantasy Denizens: Barbarians",
+	"DFDDW":   "Dungeon Fantasy Dungeon: The Devil's Workshop",
 	"DFDS":    "Dungeon Fantasy Denizens: Swashbucklers",
 	"DFDT":    "Dungeon Fantasy Denizens: Thieves",
 	"DFE1:":   "Dungeon Fantasy Encounters 1: The Pagoda of Worlds",
